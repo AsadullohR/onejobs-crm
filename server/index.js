@@ -488,6 +488,17 @@ app.post("/api/leads", auth, async (req, res) => {
     const oldXba = oldRow.rows[0]?.xba || false;
     const oldOwner = oldRow.rows[0]?.owner_sales || null;
 
+    // The leads LIST only carries receipts as a yes/no (the images are far too
+    // heavy to list), so any save built from list data (Finance "Tugagan",
+    // bulk actions, a drawer saved before its full load) sends `true` where the
+    // image belongs. That must mean "unchanged" -- writing it would replace the
+    // stored image with the text "true". An explicit null still clears it.
+    const isRcptPlaceholder = (v) => v === true || v === "true";
+    const keepRcpt = {
+      xba: isRcptPlaceholder(l.xbaReceipt), q1: isRcptPlaceholder(l.q1Receipt),
+      q2: isRcptPlaceholder(l.q2Receipt), q3: isRcptPlaceholder(l.q3Receipt),
+    };
+
     // Name duplicate check removed — similar names are allowed
     const { rows } = await pool.query(
       `
@@ -506,7 +517,10 @@ app.post("/api/leads", auth, async (req, res) => {
         last_contact=$26, contract_date=$27, interview_date=$28, dest=$29, sof_foyda=$30,
         quality=$31, quality_note=$32,
         xba_date=$33, q1_date=$34, q2_date=$35, q3_date=$36,
-        xba_receipt=$37, q1_receipt=$38, q2_receipt=$39, q3_receipt=$40,
+        xba_receipt=CASE WHEN $46::boolean THEN leads.xba_receipt ELSE $37 END,
+        q1_receipt=CASE WHEN $47::boolean THEN leads.q1_receipt ELSE $38 END,
+        q2_receipt=CASE WHEN $48::boolean THEN leads.q2_receipt ELSE $39 END,
+        q3_receipt=CASE WHEN $49::boolean THEN leads.q3_receipt ELSE $40 END,
         branch=COALESCE($41, leads.branch),
         interview_scheduled=$43,
         visa_date=$44,
@@ -552,10 +566,10 @@ app.post("/api/leads", auth, async (req, res) => {
         l.q1Date || null,
         l.q2Date || null,
         l.q3Date || null,
-        l.xbaReceipt || null,
-        l.q1Receipt || null,
-        l.q2Receipt || null,
-        l.q3Receipt || null,
+        keepRcpt.xba ? null : (l.xbaReceipt || null),
+        keepRcpt.q1 ? null : (l.q1Receipt || null),
+        keepRcpt.q2 ? null : (l.q2Receipt || null),
+        keepRcpt.q3 ? null : (l.q3Receipt || null),
         l.branch || null,
         req.user.id,
         l.interviewScheduled || null,
@@ -563,6 +577,7 @@ app.post("/api/leads", auth, async (req, res) => {
         // Tri-state on purpose: undefined leaves the flag alone (COALESCE
         // above), true confirms, false un-confirms.
         l.profitConfirmed === undefined ? null : !!l.profitConfirmed,
+        keepRcpt.xba, keepRcpt.q1, keepRcpt.q2, keepRcpt.q3,
       ],
     );
     const saved = rows[0];
