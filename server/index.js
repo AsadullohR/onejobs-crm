@@ -3516,39 +3516,49 @@ async function cashConfig(db) {
   };
 }
 
-// A recorded XBA To'lov must do everything ticking XBA in the client card does:
-// set the flag and the payment date, move a client who is still earlier in the
-// pipeline to "XBA To'lov qildi" (never backwards, never out of lost/parked),
-// log the move in the status history, notify the responsible person and keep
-// the vacancy candidates in sync. The first receipt becomes the client's XBA
-// receipt; an existing real receipt is never replaced.
-const XBA_CATEGORY = "XBA To'lov";
-const XBA_STATUS = "XBA To'lov qildi";
-const PRE_XBA_STATUSES = ["Yangi", "Qilindi", "Boglanildi", "Bog'landi", "Onlayn Suhbat Uchun", "Onlayn Suhbat", "Suhbat", "Shartnoma qildi", "Hujjat"];
+// A recorded XBA To'lov / 1-Qism / 2-Qism / 3-Qism must do what ticking that
+// payment in the client card does: set the flag and the payment date, move a
+// client who is still earlier in the pipeline to that payment's stage (never
+// backwards, never out of lost/parked), log the move in the status history,
+// keep the vacancy candidates in sync and -- for XBA only, as today -- notify
+// the responsible person. The first receipt becomes the client's receipt for
+// that payment; an existing real receipt is never replaced.
+const EARLY_STAGES = ["Yangi", "Qilindi", "Boglanildi", "Bog'landi", "Onlayn Suhbat Uchun", "Onlayn Suhbat", "Suhbat", "Shartnoma qildi", "Hujjat"];
+const PAYMENT_FLAGS = {
+  "XBA To'lov": { col: "xba", date: "xba_date", receipt: "xba_receipt", status: "XBA To'lov qildi", before: EARLY_STAGES, notify: true },
+  "1-Qism": {
+    col: "q1", date: "q1_date", receipt: "q1_receipt", status: "1 - Qism To'landi", notify: false,
+    before: [...EARLY_STAGES, "XBA To'lov qildi", "CV Topshirildi", "Interview ga qo'yildi", "Ishga qabul qilindi"],
+  },
+  "2-Qism": { col: "q2", date: "q2_date", receipt: "q2_receipt", status: null, before: [], notify: false },
+  "3-Qism": { col: "q3", date: "q3_date", receipt: "q3_receipt", status: null, before: [], notify: false },
+};
 
-async function flagXbaPaid(db, leadId, day, receiptUrl, user, syncLead) {
+async function flagLeadPayment(db, leadId, category, day, receiptUrl, user, syncLead) {
+  const cfg = PAYMENT_FLAGS[category];
+  if (!cfg) return null;
   const { rows } = await db.query(
-    `SELECT id, name, status, xba, owner_sales FROM leads WHERE id = $1`, [leadId]);
+    `SELECT id, name, status, ${cfg.col} AS flag, owner_sales FROM leads WHERE id = $1`, [leadId]);
   const l = rows[0];
   if (!l) return null;
-  const moves = PRE_XBA_STATUSES.includes(l.status);
-  const newStatus = moves ? XBA_STATUS : l.status;
+  const moves = !!cfg.status && cfg.before.includes(l.status);
+  const newStatus = moves ? cfg.status : l.status;
   await db.query(
-    `UPDATE leads SET xba = TRUE,
-            xba_date = COALESCE(xba_date, $2),
-            xba_receipt = CASE WHEN $3::text IS NOT NULL AND (xba_receipt IS NULL OR xba_receipt = 'true') THEN $3 ELSE xba_receipt END,
+    `UPDATE leads SET ${cfg.col} = TRUE,
+            ${cfg.date} = COALESCE(${cfg.date}, $2),
+            ${cfg.receipt} = CASE WHEN $3::text IS NOT NULL AND (${cfg.receipt} IS NULL OR ${cfg.receipt} = 'true') THEN $3 ELSE ${cfg.receipt} END,
             status = $4, updated_at = NOW()
       WHERE id = $1`, [leadId, day, receiptUrl || null, newStatus]);
   if (moves) {
     await db.query(`INSERT INTO status_log (lead_id, owner_id, status, logged_at) VALUES ($1,$2,$3,NOW())`,
       [leadId, l.owner_sales || user.id, newStatus]).catch(() => {});
-    if (syncLead) Promise.resolve(syncLead(leadId, newStatus)).catch((e) => console.warn("cashier xba sync:", e.message));
+    if (syncLead) Promise.resolve(syncLead(leadId, newStatus)).catch((e) => console.warn("cashier payment sync:", e.message));
   }
-  if ((moves || !l.xba) && l.owner_sales) {
+  if (cfg.notify && (moves || !l.flag) && l.owner_sales) {
     await db.query(`INSERT INTO notifications (user_id, message, type, created_at) VALUES ($1,$2,'xba_payment',NOW())`,
       [l.owner_sales, `💰 XBA To'lov! ${l.name} to'lov qildi! 🎉`]).catch(() => {});
   }
-  return { statusMoved: moves, from: l.status, to: newStatus, flagWasSet: !!l.xba };
+  return { category, statusMoved: moves, from: l.status, to: newStatus, flagWasSet: !!l.flag };
 }
 
 function setupCashier({ app, pool, auth, receiptUpload, syncLead }) {
@@ -3629,14 +3639,12 @@ function setupCashier({ app, pool, auth, receiptUpload, syncLead }) {
          VALUES ($1,$2,'income',$3,$4,$5,'UZS',$6,$7,$8,'balance',$9,$10,$11,'pending') RETURNING id`,
         [b.leadId, day, category, String(b.note || "").slice(0, 300), amount, b.receiptUrl || null, method,
          req.user.id, account, String(b.reference || "").trim().slice(0, 120) || null, req.user.id]);
-      let xba = null;
-      if (category === XBA_CATEGORY) {
-        try { xba = await flagXbaPaid(pool, b.leadId, day, b.receiptUrl, req.user, syncLead); }
-        catch (e) { console.error("XBA flag failed:", e.message); }
-      }
+      let flagged = null;
+      try { flagged = await flagLeadPayment(pool, b.leadId, category, day, b.receiptUrl, req.user, syncLead); }
+      catch (e) { console.error("Payment flag failed:", e.message); }
       await payAudit(pool, req.user, "cashier_payment", rows[0].id,
-        { leadId: b.leadId, amount, method, account, reference: b.reference || null, category, xba });
-      res.json({ ok: true, id: rows[0].id, leadName: lead.rows[0].name, xba });
+        { leadId: b.leadId, amount, method, account, reference: b.reference || null, category, flagged });
+      res.json({ ok: true, id: rows[0].id, leadName: lead.rows[0].name, flagged });
     } catch (err) { res.status(500).json({ error: err.message }); }
   });
 
