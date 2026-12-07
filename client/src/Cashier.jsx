@@ -243,7 +243,7 @@ function DayTable({ payments }) {
                 <td style={td}>
                   {p.account ? <span style={{ fontWeight: 700 }}>{p.account}</span> : "—"}
                   {p.reference && <div style={{ fontSize: 10, color: T.muted }}>{p.reference}</div>}
-                  {p.receiptUrl && <a href={`${import.meta.env.VITE_API_URL || ""}${p.receiptUrl}`} target="_blank" rel="noreferrer" style={{ fontSize: 10, color: T.accent }}>📎 chek</a>}
+                  {p.receiptUrl && <a href={/^https?:/.test(p.receiptUrl) ? p.receiptUrl : `${import.meta.env.VITE_API_URL || ""}${p.receiptUrl}`} target="_blank" rel="noreferrer" style={{ fontSize: 10, color: T.accent }}>📎 chek</a>}
                 </td>
                 <td style={{ ...td, color: T.muted }}>{p.category}</td>
                 <td style={td}>{p.status === "approved" ? <Chip c="#16a34a">Tasdiqlangan</Chip> : <Chip c="#d97706">Kutmoqda</Chip>}</td>

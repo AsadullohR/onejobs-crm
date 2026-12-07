@@ -3501,7 +3501,42 @@ async function cashConfig(db) {
   };
 }
 
-function setupCashier({ app, pool, auth, receiptUpload }) {
+// A recorded XBA To'lov must do everything ticking XBA in the client card does:
+// set the flag and the payment date, move a client who is still earlier in the
+// pipeline to "XBA To'lov qildi" (never backwards, never out of lost/parked),
+// log the move in the status history, notify the responsible person and keep
+// the vacancy candidates in sync. The first receipt becomes the client's XBA
+// receipt; an existing real receipt is never replaced.
+const XBA_CATEGORY = "XBA To'lov";
+const XBA_STATUS = "XBA To'lov qildi";
+const PRE_XBA_STATUSES = ["Yangi", "Qilindi", "Boglanildi", "Bog'landi", "Onlayn Suhbat Uchun", "Onlayn Suhbat", "Suhbat", "Shartnoma qildi", "Hujjat"];
+
+async function flagXbaPaid(db, leadId, day, receiptUrl, user, syncLead) {
+  const { rows } = await db.query(
+    `SELECT id, name, status, xba, owner_sales FROM leads WHERE id = $1`, [leadId]);
+  const l = rows[0];
+  if (!l) return null;
+  const moves = PRE_XBA_STATUSES.includes(l.status);
+  const newStatus = moves ? XBA_STATUS : l.status;
+  await db.query(
+    `UPDATE leads SET xba = TRUE,
+            xba_date = COALESCE(xba_date, $2),
+            xba_receipt = CASE WHEN $3::text IS NOT NULL AND (xba_receipt IS NULL OR xba_receipt = 'true') THEN $3 ELSE xba_receipt END,
+            status = $4, updated_at = NOW()
+      WHERE id = $1`, [leadId, day, receiptUrl || null, newStatus]);
+  if (moves) {
+    await db.query(`INSERT INTO status_log (lead_id, owner_id, status, logged_at) VALUES ($1,$2,$3,NOW())`,
+      [leadId, l.owner_sales || user.id, newStatus]).catch(() => {});
+    if (syncLead) Promise.resolve(syncLead(leadId, newStatus)).catch((e) => console.warn("cashier xba sync:", e.message));
+  }
+  if ((moves || !l.xba) && l.owner_sales) {
+    await db.query(`INSERT INTO notifications (user_id, message, type, created_at) VALUES ($1,$2,'xba_payment',NOW())`,
+      [l.owner_sales, `💰 XBA To'lov! ${l.name} to'lov qildi! 🎉`]).catch(() => {});
+  }
+  return { statusMoved: moves, from: l.status, to: newStatus, flagWasSet: !!l.xba };
+}
+
+function setupCashier({ app, pool, auth, receiptUpload, syncLead }) {
   // Receipt photo / PDF for a bank or terminal payment. Unlike the generic
   // upload, the file keeps its extension so the browser can display it.
   if (receiptUpload) {
@@ -3509,7 +3544,7 @@ function setupCashier({ app, pool, auth, receiptUpload }) {
       receiptUpload.single("file")(req, res, (err) => {
         if (err) return res.status(400).json({ error: err.code === "LIMIT_FILE_SIZE" ? "Fayl 5MB dan katta" : err.message });
         if (!req.file) return res.status(400).json({ error: "Rasm yoki PDF yuklang (jpg, png, pdf — 5MB gacha)" });
-        res.json({ url: `/uploads/${req.file.filename}` });
+        res.json({ url: `${req.protocol}://${req.get("host")}/uploads/${req.file.filename}` });
       });
     });
   }
@@ -3579,9 +3614,14 @@ function setupCashier({ app, pool, auth, receiptUpload }) {
          VALUES ($1,$2,'income',$3,$4,$5,'UZS',$6,$7,$8,'balance',$9,$10,$11,'pending') RETURNING id`,
         [b.leadId, day, category, String(b.note || "").slice(0, 300), amount, b.receiptUrl || null, method,
          req.user.id, account, String(b.reference || "").trim().slice(0, 120) || null, req.user.id]);
+      let xba = null;
+      if (category === XBA_CATEGORY) {
+        try { xba = await flagXbaPaid(pool, b.leadId, day, b.receiptUrl, req.user, syncLead); }
+        catch (e) { console.error("XBA flag failed:", e.message); }
+      }
       await payAudit(pool, req.user, "cashier_payment", rows[0].id,
-        { leadId: b.leadId, amount, method, account, reference: b.reference || null, category });
-      res.json({ ok: true, id: rows[0].id, leadName: lead.rows[0].name });
+        { leadId: b.leadId, amount, method, account, reference: b.reference || null, category, xba });
+      res.json({ ok: true, id: rows[0].id, leadName: lead.rows[0].name, xba });
     } catch (err) { res.status(500).json({ error: err.message }); }
   });
 
@@ -3729,7 +3769,7 @@ const receiptUpload = multer({
   limits: { fileSize: 5 * 1024 * 1024 },
   fileFilter: (req, file, cb) => cb(null, /\.(jpe?g|png|gif|pdf)$/i.test(file.originalname)),
 });
-setupCashier({ app, pool, auth, receiptUpload });
+setupCashier({ app, pool, auth, receiptUpload, syncLead: syncCandidatesFromLead });
 
 // ─── START SERVER ─────────────────────────────────────────────────────────────
 app.listen(PORT, async () => {
