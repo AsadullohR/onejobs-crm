@@ -6,6 +6,7 @@ import { Finance } from "./Finance.jsx";
 import { SalaryPage } from "./SalaryPage.jsx";
 import { DebtsPage } from "./DebtsPage.jsx";
 import { AllTransactions } from "./AllTransactions.jsx";
+import { KassaTab } from "./Cashier.jsx";
 import { extExpAPI } from "./api.js";
 
 // ─── EXTERNAL EXPENSES TAB ────────────────────────────────────────────────────
@@ -381,7 +382,7 @@ function FinanceDashboard({ txns, leads, extExps }) {
 
   // Cash/bank must span BOTH ledgers — client transactions and external rows —
   // otherwise rent paid from the bank never leaves the bank balance.
-  const pm = r => (r.paymentMethod || r.payment_method) === "bank" ? "bank" : "cash";
+  const pm = r => { const m = r.paymentMethod || r.payment_method; return m === "bank" ? "bank" : m === "terminal" ? "terminal" : "cash"; };
   const sumTxn = (type, method) => filtTxns
     .filter(t => t.type === type && pm(t) === method)
     .reduce((s, t) => s + Number(t.amount || 0), 0);
@@ -394,6 +395,11 @@ function FinanceDashboard({ txns, leads, extExps }) {
   const bankExp    = sumTxn("expense", "bank") + sumExt("expense", "bank");
   const cashBalance = cashIncome - cashExp;
   const bankBalance = bankIncome - bankExp;
+  const terminalIncome = sumTxn("income", "terminal");
+  // Cashier payments waiting for the day to be approved: already in the totals
+  // above, shown separately so nobody mistakes them for verified money.
+  const pendingRows = filtTxns.filter(t => t.approval === "pending");
+  const pendingSum = pendingRows.reduce((s, t) => s + Number(t.amount || 0), 0);
 
   const cards = [
     { ic: "📥", lb: "OLINGAN TO'LOVLAR",     val: fmtMs(income) + " so'm",      c: T.green,  sub: "Mijozlar + tashqi kirim" },
@@ -404,6 +410,8 @@ function FinanceDashboard({ txns, leads, extExps }) {
     { ic: "🏢", lb: "TASHQI XARAJAT",        val: fmtMs(extTotal) + " so'm",    c: T.red,    sub: "Ijara, kommunal, marketing..." },
     { ic: "💵", lb: "NAQD PUL BALANSI",      val: fmtMs(cashBalance) + " so'm", c: cashBalance>=0?T.green:T.red, sub: `Kirim: ${fmtMs(cashIncome)} · Chiqim: ${fmtMs(cashExp)}` },
     { ic: "🏦", lb: "BANK BALANSI",          val: fmtMs(bankBalance) + " so'm", c: bankBalance>=0?T.green:T.red, sub: `Kirim: ${fmtMs(bankIncome)} · Chiqim: ${fmtMs(bankExp)}` },
+    ...(terminalIncome > 0 ? [{ ic: "💳", lb: "TERMINAL KIRIM", val: fmtMs(terminalIncome) + " so'm", c: T.green, sub: "Terminal orqali olingan to'lovlar" }] : []),
+    ...(pendingRows.length > 0 ? [{ ic: "🧾", lb: "KASSA: TASDIQLANMAGAN", val: fmtMs(pendingSum) + " so'm", c: T.yellow, sub: `${pendingRows.length} ta to'lov — Kassa bo'limida tasdiqlanadi (jamilarga kiritilgan)` }] : []),
   ];
 
   return (
@@ -761,6 +769,7 @@ function FinanceHub({ leads, setLeads, team, user, txns, setTxns, config, addNot
   const TABS = [
     { k: "dashboard", l: "📊 Dashboard" },
     { k: "all",       l: "📒 Barcha operatsiyalar" },
+    { k: "kassa",     l: "🧾 Kassa" },
     { k: "clients",   l: "💼 Mijozlar Moliyasi" },
     { k: "kpi",       l: "🏆 KPI To'lovlar" },
     ...(canSalary ? [{ k: "salary", l: "👷 Xodim Xarajatlari" }] : []),
@@ -794,6 +803,7 @@ function FinanceHub({ leads, setLeads, team, user, txns, setTxns, config, addNot
         {tab === "all" && (
           <AllTransactions txns={txns} extExps={extExps} leads={leads} />
         )}
+        {tab === "kassa" && <KassaTab />}
         {tab === "clients" && (
           <Finance leads={leads} setLeads={setLeads} team={team} user={user}
             txns={txns} setTxns={setTxns} config={config} addNotif={addNotif}

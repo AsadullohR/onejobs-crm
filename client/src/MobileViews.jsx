@@ -121,6 +121,7 @@ export function MobileFinance({ txns: allTxns, setTxns, leads, extExps, user, co
   const bankIncome = txns.filter(t => t.type === "income" && (t.paymentMethod || "cash") === "bank").reduce((s, t) => s + t.amount, 0);
   const cashExp = txns.filter(t => t.type === "expense" && (t.paymentMethod || "cash") === "cash").reduce((s, t) => s + t.amount, 0);
   const bankExp = txns.filter(t => t.type === "expense" && (t.paymentMethod || "cash") === "bank").reduce((s, t) => s + t.amount, 0);
+  const terminalIncome = txns.filter(t => t.type === "income" && t.paymentMethod === "terminal").reduce((s, t) => s + t.amount, 0);
   const cashBalance = cashIncome - cashExp;
   const bankBalance = bankIncome - bankExp;
 
@@ -174,6 +175,7 @@ export function MobileFinance({ txns: allTxns, setTxns, leads, extExps, user, co
     { label: "Balans", val: fmtMs(balance), c: balance >= 0 ? T.green : T.red },
     { label: "Naqd", val: fmtMs(cashBalance), c: cashBalance >= 0 ? T.green : T.red },
     { label: "Bank", val: fmtMs(bankBalance), c: bankBalance >= 0 ? T.green : T.red },
+    ...(terminalIncome > 0 ? [{ label: "Terminal", val: fmtMs(terminalIncome), c: T.green }] : []),
   ];
 
   const inpS = inp(T);
@@ -253,8 +255,8 @@ export function MobileFinance({ txns: allTxns, setTxns, leads, extExps, user, co
                 <div style={{ fontSize: 13, fontWeight: 800, color: isIncome ? T.green : T.red }}>
                   {isIncome ? "+" : "-"}{fmtMs(t.amount)}
                 </div>
-                <span style={{ fontSize: 8, padding: "1px 5px", borderRadius: 4, background: pm === "bank" ? "#2563eb22" : "#05966922", color: pm === "bank" ? "#2563eb" : "#059669", fontWeight: 700 }}>
-                  {pm === "bank" ? "BANK" : "NAQD"}
+                <span style={{ fontSize: 8, padding: "1px 5px", borderRadius: 4, background: pm === "bank" ? "#2563eb22" : pm === "terminal" ? "#7c3aed22" : "#05966922", color: pm === "bank" ? "#2563eb" : pm === "terminal" ? "#7c3aed" : "#059669", fontWeight: 700 }}>
+                  {pm === "bank" ? "BANK" : pm === "terminal" ? "TERMINAL" : "NAQD"}
                 </span>
               </div>
             </div>
