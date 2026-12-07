@@ -133,6 +133,24 @@ const adminOnly = (req, res, next) => {
   next();
 };
 
+// A cashier account is deliberately narrow: it may only use /api/cashier/*
+// (which includes its own receipt upload) and the login routes. Everything else (leads, finance,
+// salaries, users...) is refused here, before any route runs, so a forgotten
+// check in some other route can never leak data to that account.
+app.use("/api", (req, res, next) => {
+  const token = req.headers.authorization?.split(" ")[1];
+  if (token) {
+    try {
+      const u = jwt.verify(token, JWT_SECRET);
+      if (u.role === "cashier") {
+        const ok = req.path.startsWith("/cashier/") || req.path.startsWith("/auth/");
+        if (!ok) return res.status(403).json({ error: "Kassir uchun ruxsat yo'q" });
+      }
+    } catch (e) { /* invalid token: the route's own auth answers 401 */ }
+  }
+  next();
+});
+
 // ─── AUTH ROUTES ──────────────────────────────────────────────────────────────
 // ─── ATTENDANCE (Davomat) HELPERS ────────────────────────────────────────────
 // Work day is computed in company local time, not UTC, so a 09:00 arrival in
@@ -642,7 +660,18 @@ app.post("/api/leads", auth, async (req, res) => {
 
 app.delete("/api/leads/:id", auth, adminOnly, async (req, res) => {
   try {
+    const { rows: pay } = await pool.query(
+      `SELECT COUNT(*)::int AS n, COALESCE(SUM(amount),0)::bigint AS total
+         FROM transactions WHERE lead_id = $1 AND type = 'income'`, [req.params.id]);
+    if (pay[0].n > 0) {
+      return res.status(409).json({
+        error: `Bu mijozning ${pay[0].n} ta to'lovi bor (${Number(pay[0].total).toLocaleString("ru-RU")} so'm). ` +
+               `Mijozni o'chirsangiz to'lovlar ham o'chib ketadi, shuning uchun o'chirish to'xtatildi. ` +
+               `Avval to'lovlarni boshqa mijozga ko'chiring yoki alohida o'chiring.`,
+      });
+    }
     await pool.query("DELETE FROM leads WHERE id = $1", [req.params.id]);
+    payAudit(pool, req.user, "lead_delete", null, { leadId: req.params.id });
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -782,6 +811,11 @@ app.post("/api/leads/bulk", auth, async (req, res) => {
 // ─── CLEAR LEAD FINANCE ───────────────────────────────────────────────────────
 app.delete("/api/transactions/lead/:leadId", auth, adminOnly, async (req, res) => {
   try {
+    const { rows: ap } = await pool.query(
+      "SELECT COUNT(*)::int AS n FROM transactions WHERE lead_id=$1 AND approval_status='approved'", [req.params.leadId]);
+    if (ap[0].n > 0)
+      return res.status(409).json({ error: "Tasdiqlangan kassa to'lovlari bor, ularni o'chirib bo'lmaydi." });
+    payAudit(pool, req.user, "txn_clear_lead", null, { leadId: req.params.leadId });
     const { rowCount } = await pool.query(
       "DELETE FROM transactions WHERE lead_id=$1", [req.params.leadId]
     );
@@ -824,7 +858,11 @@ app.get("/api/transactions", auth, async (req, res) => {
   }
 });
 
+const TXN_BLOCKED_ROLES = ["partner", "employer", "cashier"];
+const TXN_PENDING_EDIT_ROLES = ["admin", "manager", "finance_manager"];
+
 app.post("/api/transactions", auth, async (req, res) => {
+  if (TXN_BLOCKED_ROLES.includes(req.user.role)) return res.status(403).json({ error: "Ruxsat yo'q" });
   const t = req.body;
   try {
     const { rows } = await pool.query(
@@ -846,15 +884,41 @@ app.post("/api/transactions", auth, async (req, res) => {
         t.source === 'confirmed' ? 'confirmed' : 'balance',
       ],
     );
+    payAudit(pool, req.user, "txn_create", rows[0].id,
+      { leadId: rows[0].lead_id, type: rows[0].type, amount: Number(rows[0].amount), method: rows[0].payment_method, source: rows[0].source });
     res.json(rows[0]);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
+// Loads a payment and applies the cashier-day protection: a payment from a
+// closed-and-approved day is frozen for everyone (the admin reopens the day
+// first); a pending one can only be touched by finance roles.
+async function loadGuardedTxn(req, res) {
+  if (TXN_BLOCKED_ROLES.includes(req.user.role)) { res.status(403).json({ error: "Ruxsat yo'q" }); return null; }
+  const { rows } = await pool.query(
+    `SELECT id, lead_id, type, category, description, amount, payment_method, source, date::text AS date,
+            account, reference, approval_status, cashier_id
+       FROM transactions WHERE id=$1`, [req.params.id]);
+  const cur = rows[0];
+  if (!cur) { res.status(404).json({ error: "To'lov topilmadi" }); return null; }
+  if (cur.approval_status === "approved") {
+    res.status(409).json({ error: "Tasdiqlangan kassa to'lovini o'zgartirib bo'lmaydi. Avval admin kunni qayta ochishi kerak." });
+    return null;
+  }
+  if (cur.approval_status === "pending" && !TXN_PENDING_EDIT_ROLES.includes(req.user.role)) {
+    res.status(403).json({ error: "Kassir to'lovini faqat moliya xodimlari o'zgartira oladi" });
+    return null;
+  }
+  return cur;
+}
+
 app.put("/api/transactions/:id", auth, async (req, res) => {
   const t = req.body;
   try {
+    const cur = await loadGuardedTxn(req, res);
+    if (!cur) return;
     const { rows } = await pool.query(
       `UPDATE transactions SET lead_id=$1,date=$2,type=$3,category=$4,description=$5,amount=$6,receipt_url=$7,payment_method=$8,
               emp_id=COALESCE($10, emp_id), emp_name=COALESCE($11, emp_name), source=COALESCE($12, source)
@@ -876,6 +940,10 @@ app.put("/api/transactions/:id", auth, async (req, res) => {
         t.source === 'confirmed' ? 'confirmed' : t.source === 'balance' ? 'balance' : null,
       ],
     );
+    payAudit(pool, req.user, "txn_update", Number(req.params.id), {
+      before: cur,
+      after: rows[0] ? { leadId: rows[0].lead_id, type: rows[0].type, amount: Number(rows[0].amount), method: rows[0].payment_method, date: String(rows[0].date).slice(0, 10) } : null,
+    });
     res.json(rows[0]);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -884,7 +952,10 @@ app.put("/api/transactions/:id", auth, async (req, res) => {
 
 app.delete("/api/transactions/:id", auth, async (req, res) => {
   try {
+    const cur = await loadGuardedTxn(req, res);
+    if (!cur) return;
     await pool.query("DELETE FROM transactions WHERE id=$1", [req.params.id]);
+    payAudit(pool, req.user, "txn_delete", Number(req.params.id), { before: cur });
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1156,7 +1227,7 @@ app.get("/api/config", auth, async (req, res) => {
 
 app.put("/api/config/:key", auth, async (req, res) => {
   try {
-    if (["bonusCfg", "education", "attendanceCfg"].includes(req.params.key) && req.user.role !== "admin")
+    if (["bonusCfg", "education", "attendanceCfg", "cashierAccounts"].includes(req.params.key) && req.user.role !== "admin")
       return res.status(403).json({ error: "Faqat admin" });
     await pool.query(
       `INSERT INTO config (key, value) VALUES ($1, $2)
@@ -3359,6 +3430,362 @@ setInterval(async () => {
   }
 }, 60 * 1000);
 
+// ─── CASHIER / KASSA ─────────────────────────────────────────────────────────
+// A cashier records every client payment (cash / terminal / bank) the moment it
+// happens. Rows go into the SAME transactions table as everything else, so every
+// existing total keeps working; they are simply tagged (cashier_id, account,
+// reference, approval_status). At the end of the day the cashier "closes" it and
+// a finance manager or admin recounts the cash and approves; approved days are
+// frozen. NULL approval_status = a payment that did not come through this flow.
+const CASH_METHODS = ["cash", "terminal", "bank"];
+const CASH_ENTER_ROLES = ["cashier", "admin"];
+const CASH_APPROVE_ROLES = ["admin", "finance_manager"];
+const CASH_VIEW_ROLES = ["cashier", "admin", "manager", "finance_manager"];
+const DEFAULT_CASH_ACCOUNTS = ["2001", "2003", "onejobs"];
+const DEFAULT_CASH_CATEGORIES = ["XBA To'lov", "1-Qism", "2-Qism", "3-Qism", "Boshqa"];
+const cashToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: APP_TZ }).format(new Date());
+const isDay = (x) => /^\d{4}-\d{2}-\d{2}$/.test(String(x || ""));
+const needRole = (roles) => (req, res, next) =>
+  roles.includes(req.user?.role) ? next() : res.status(403).json({ error: "Ruxsat yo'q" });
+const maskPhone = (ph) => {
+  const d = String(ph || "").replace(/\D/g, "");
+  return d.length > 4 ? "•••• " + d.slice(-4) : d;
+};
+
+async function ensureCashierSchema(db) {
+  await db.query(`ALTER TABLE transactions ADD COLUMN IF NOT EXISTS account TEXT`);
+  await db.query(`ALTER TABLE transactions ADD COLUMN IF NOT EXISTS reference TEXT`);
+  await db.query(`ALTER TABLE transactions ADD COLUMN IF NOT EXISTS cashier_id INTEGER`);
+  await db.query(`ALTER TABLE transactions ADD COLUMN IF NOT EXISTS approval_status TEXT`);
+  await db.query(`ALTER TABLE transactions ADD COLUMN IF NOT EXISTS approved_by INTEGER`);
+  await db.query(`ALTER TABLE transactions ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ`);
+  await db.query(`CREATE INDEX IF NOT EXISTS idx_txn_cashier_day ON transactions(cashier_id, date)`);
+  await db.query(`CREATE TABLE IF NOT EXISTS cash_closings (
+    day            DATE PRIMARY KEY,
+    status         TEXT NOT NULL DEFAULT 'submitted',
+    submitted_by   INTEGER,
+    submitted_at   TIMESTAMPTZ DEFAULT NOW(),
+    expected       JSONB,
+    counted_cash   BIGINT,
+    cashier_note   TEXT,
+    approved_by    INTEGER,
+    approved_at    TIMESTAMPTZ,
+    recounted_cash BIGINT,
+    difference     BIGINT,
+    approver_note  TEXT
+  )`);
+  await db.query(`CREATE TABLE IF NOT EXISTS payment_audit (
+    id        BIGSERIAL PRIMARY KEY,
+    at        TIMESTAMPTZ DEFAULT NOW(),
+    user_id   INTEGER,
+    user_name TEXT,
+    action    TEXT,
+    txn_id    BIGINT,
+    detail    JSONB
+  )`);
+}
+
+// Who did what to which payment. Never allowed to break the real request.
+async function payAudit(db, user, action, txnId, detail) {
+  try {
+    await db.query(
+      `INSERT INTO payment_audit (user_id, user_name, action, txn_id, detail) VALUES ($1,$2,$3,$4,$5)`,
+      [user?.id || null, user?.name || null, action, txnId || null, JSON.stringify(detail || {})]);
+  } catch (e) { console.error("payment audit failed:", e.message); }
+}
+
+function summarizeCash(rows) {
+  const out = { count: rows.length, total: 0, cash: 0, terminal: 0, bank: 0, byAccount: {} };
+  for (const r of rows) {
+    const a = Number(r.amount) || 0;
+    const m = CASH_METHODS.includes(r.payment_method) ? r.payment_method : "cash";
+    out.total += a;
+    out[m] += a;
+    if (m !== "cash") { const k = r.account || "—"; out.byAccount[k] = (out.byAccount[k] || 0) + a; }
+  }
+  return out;
+}
+
+async function cashConfig(db) {
+  const { rows } = await db.query(`SELECT key, value FROM config WHERE key IN ('cashierAccounts','txnInc')`);
+  const cfg = {};
+  rows.forEach((r) => { try { cfg[r.key] = typeof r.value === "string" ? JSON.parse(r.value) : r.value; } catch (e) { cfg[r.key] = null; } });
+  return {
+    accounts: Array.isArray(cfg.cashierAccounts) && cfg.cashierAccounts.length ? cfg.cashierAccounts.map(String) : DEFAULT_CASH_ACCOUNTS,
+    categories: Array.isArray(cfg.txnInc) && cfg.txnInc.length ? cfg.txnInc.map(String) : DEFAULT_CASH_CATEGORIES,
+  };
+}
+
+// A recorded XBA To'lov must do everything ticking XBA in the client card does:
+// set the flag and the payment date, move a client who is still earlier in the
+// pipeline to "XBA To'lov qildi" (never backwards, never out of lost/parked),
+// log the move in the status history, notify the responsible person and keep
+// the vacancy candidates in sync. The first receipt becomes the client's XBA
+// receipt; an existing real receipt is never replaced.
+const XBA_CATEGORY = "XBA To'lov";
+const XBA_STATUS = "XBA To'lov qildi";
+const PRE_XBA_STATUSES = ["Yangi", "Qilindi", "Boglanildi", "Bog'landi", "Onlayn Suhbat Uchun", "Onlayn Suhbat", "Suhbat", "Shartnoma qildi", "Hujjat"];
+
+async function flagXbaPaid(db, leadId, day, receiptUrl, user, syncLead) {
+  const { rows } = await db.query(
+    `SELECT id, name, status, xba, owner_sales FROM leads WHERE id = $1`, [leadId]);
+  const l = rows[0];
+  if (!l) return null;
+  const moves = PRE_XBA_STATUSES.includes(l.status);
+  const newStatus = moves ? XBA_STATUS : l.status;
+  await db.query(
+    `UPDATE leads SET xba = TRUE,
+            xba_date = COALESCE(xba_date, $2),
+            xba_receipt = CASE WHEN $3::text IS NOT NULL AND (xba_receipt IS NULL OR xba_receipt = 'true') THEN $3 ELSE xba_receipt END,
+            status = $4, updated_at = NOW()
+      WHERE id = $1`, [leadId, day, receiptUrl || null, newStatus]);
+  if (moves) {
+    await db.query(`INSERT INTO status_log (lead_id, owner_id, status, logged_at) VALUES ($1,$2,$3,NOW())`,
+      [leadId, l.owner_sales || user.id, newStatus]).catch(() => {});
+    if (syncLead) Promise.resolve(syncLead(leadId, newStatus)).catch((e) => console.warn("cashier xba sync:", e.message));
+  }
+  if ((moves || !l.xba) && l.owner_sales) {
+    await db.query(`INSERT INTO notifications (user_id, message, type, created_at) VALUES ($1,$2,'xba_payment',NOW())`,
+      [l.owner_sales, `💰 XBA To'lov! ${l.name} to'lov qildi! 🎉`]).catch(() => {});
+  }
+  return { statusMoved: moves, from: l.status, to: newStatus, flagWasSet: !!l.xba };
+}
+
+function setupCashier({ app, pool, auth, receiptUpload, syncLead }) {
+  // Receipt photo / PDF for a bank or terminal payment. Unlike the generic
+  // upload, the file keeps its extension so the browser can display it.
+  if (receiptUpload) {
+    app.post("/api/cashier/receipt", auth, needRole(CASH_ENTER_ROLES), (req, res) => {
+      receiptUpload.single("file")(req, res, (err) => {
+        if (err) return res.status(400).json({ error: err.code === "LIMIT_FILE_SIZE" ? "Fayl 5MB dan katta" : err.message });
+        if (!req.file) return res.status(400).json({ error: "Rasm yoki PDF yuklang (jpg, png, pdf — 5MB gacha)" });
+        res.json({ url: `${req.protocol}://${req.get("host")}/uploads/${req.file.filename}` });
+      });
+    });
+  }
+
+  app.get("/api/cashier/config", auth, needRole(CASH_VIEW_ROLES), async (req, res) => {
+    try {
+      const c = await cashConfig(pool);
+      res.json({
+        today: cashToday(), accounts: c.accounts, categories: c.categories, methods: CASH_METHODS,
+        canEnter: CASH_ENTER_ROLES.includes(req.user.role), canApprove: CASH_APPROVE_ROLES.includes(req.user.role),
+        canReopen: req.user.role === "admin",
+      });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+  });
+
+  // Minimal client lookup: just enough to pick the right person.
+  app.get("/api/cashier/clients", auth, needRole(CASH_ENTER_ROLES), async (req, res) => {
+    try {
+      const q = String(req.query.q || "").trim();
+      if (q.length < 2) return res.json([]);
+      const digits = q.replace(/\D/g, "");
+      const params = [`%${q}%`];
+      let cond = `name ILIKE $1 OR id ILIKE $1 OR phone ILIKE $1`;
+      if (digits.length >= 4) {
+        params.push(`%${digits}%`);
+        cond += ` OR REPLACE(REPLACE(REPLACE(COALESCE(phone,''),' ',''),'+',''),'-','') LIKE $2`;
+      }
+      const { rows } = await pool.query(
+        `SELECT id, name, phone, status, country, total_income FROM leads WHERE ${cond} ORDER BY created_at DESC LIMIT 15`, params);
+      res.json(rows.map((r) => ({ id: r.id, name: r.name, phone: maskPhone(r.phone), status: r.status, country: r.country, totalIncome: Number(r.total_income) || 0 })));
+    } catch (err) { res.status(500).json({ error: err.message }); }
+  });
+
+  app.post("/api/cashier/payments", auth, needRole(CASH_ENTER_ROLES), async (req, res) => {
+    try {
+      const b = req.body || {};
+      const amount = Math.round(Number(b.amount));
+      const method = String(b.method || "");
+      if (!b.leadId) return res.status(400).json({ error: "Mijozni tanlang" });
+      if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ error: "Summani to'g'ri kiriting" });
+      if (!CASH_METHODS.includes(method)) return res.status(400).json({ error: "To'lov usulini tanlang" });
+      const cfg = await cashConfig(pool);
+      let account = null;
+      if (method !== "cash") {
+        account = String(b.account || "");
+        if (!cfg.accounts.includes(account)) return res.status(400).json({ error: "Hisobni tanlang" });
+        if (!String(b.reference || "").trim() && !b.receiptUrl)
+          return res.status(400).json({ error: "Chek raqamini yozing yoki chek rasmini yuklang" });
+      }
+      const day = cashToday();
+      const closed = await pool.query(`SELECT 1 FROM cash_closings WHERE day = $1`, [day]);
+      if (closed.rows.length) return res.status(409).json({ error: "Bugungi kun yopilgan. Yangi to'lov kiritib bo'lmaydi." });
+      const lead = await pool.query(`SELECT id, name FROM leads WHERE id = $1`, [b.leadId]);
+      if (!lead.rows.length) return res.status(404).json({ error: "Mijoz topilmadi" });
+      if (!b.force) {
+        const dup = await pool.query(
+          `SELECT id FROM transactions WHERE cashier_id IS NOT NULL AND lead_id = $1 AND date = $2 AND amount = $3
+              AND payment_method = $4 AND created_at > $5`,
+          [b.leadId, day, amount, method, new Date(Date.now() - 30 * 60 * 1000)]);
+        if (dup.rows.length)
+          return res.status(409).json({ error: "Xuddi shu mijozga xuddi shu summa hozirgina kiritilgan. Takrormi?", duplicate: true });
+      }
+      const category = cfg.categories.includes(String(b.category)) ? String(b.category) : "Boshqa";
+      const { rows } = await pool.query(
+        `INSERT INTO transactions (lead_id, date, type, category, description, amount, currency, receipt_url, payment_method,
+                                   created_by, source, account, reference, cashier_id, approval_status)
+         VALUES ($1,$2,'income',$3,$4,$5,'UZS',$6,$7,$8,'balance',$9,$10,$11,'pending') RETURNING id`,
+        [b.leadId, day, category, String(b.note || "").slice(0, 300), amount, b.receiptUrl || null, method,
+         req.user.id, account, String(b.reference || "").trim().slice(0, 120) || null, req.user.id]);
+      let xba = null;
+      if (category === XBA_CATEGORY) {
+        try { xba = await flagXbaPaid(pool, b.leadId, day, b.receiptUrl, req.user, syncLead); }
+        catch (e) { console.error("XBA flag failed:", e.message); }
+      }
+      await payAudit(pool, req.user, "cashier_payment", rows[0].id,
+        { leadId: b.leadId, amount, method, account, reference: b.reference || null, category, xba });
+      res.json({ ok: true, id: rows[0].id, leadName: lead.rows[0].name, xba });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+  });
+
+  const dayRows = (db, day) => db.query(
+    `SELECT t.id, t.lead_id, l.name AS lead_name, t.amount, t.payment_method, t.account, t.reference, t.receipt_url,
+            t.category, t.description, t.approval_status, t.created_at, t.cashier_id, u.name AS cashier_name, t.date::text AS date
+       FROM transactions t LEFT JOIN leads l ON l.id = t.lead_id LEFT JOIN users u ON u.id = t.cashier_id
+      WHERE t.cashier_id IS NOT NULL AND t.date = $1 ORDER BY t.created_at`, [day]);
+
+  const closingFor = async (db, day) => (await db.query(
+    `SELECT c.day::text AS day, c.status, c.expected, c.counted_cash, c.cashier_note, c.submitted_at, c.approved_at,
+            c.recounted_cash, c.difference, c.approver_note, c.submitted_by, s.name AS submitted_name, a.name AS approved_name
+       FROM cash_closings c LEFT JOIN users s ON s.id = c.submitted_by LEFT JOIN users a ON a.id = c.approved_by
+      WHERE c.day = $1`, [day])).rows[0] || null;
+
+  app.get("/api/cashier/day", auth, needRole(CASH_VIEW_ROLES), async (req, res) => {
+    try {
+      const day = isDay(req.query.day) ? req.query.day : cashToday();
+      const rows = (await dayRows(pool, day)).rows;
+      res.json({
+        day, today: cashToday(),
+        payments: rows.map((r) => ({
+          id: r.id, leadId: r.lead_id, leadName: r.lead_name, amount: Number(r.amount), method: r.payment_method,
+          account: r.account, reference: r.reference, receiptUrl: r.receipt_url, category: r.category, note: r.description,
+          status: r.approval_status, createdAt: r.created_at, cashierName: r.cashier_name,
+        })),
+        summary: summarizeCash(rows),
+        closing: await closingFor(pool, day),
+      });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+  });
+
+  app.post("/api/cashier/close", auth, needRole(CASH_ENTER_ROLES), async (req, res) => {
+    try {
+      const b = req.body || {};
+      const day = isDay(b.day) ? b.day : cashToday();
+      if (day > cashToday()) return res.status(400).json({ error: "Kelajak kunini yopib bo'lmaydi" });
+      const counted = Math.round(Number(b.countedCash));
+      if (!Number.isFinite(counted) || counted < 0) return res.status(400).json({ error: "Sanalgan naqd pulni kiriting (0 bo'lsa ham)" });
+      if (await closingFor(pool, day)) return res.status(409).json({ error: "Bu kun allaqachon yopilgan" });
+      const summary = summarizeCash((await dayRows(pool, day)).rows);
+      const diff = counted - summary.cash;
+      if (diff !== 0 && String(b.note || "").trim().length < 3)
+        return res.status(400).json({ error: "Naqd pul kassadagi bilan mos emas: izoh yozing" });
+      await pool.query(
+        `INSERT INTO cash_closings (day, status, submitted_by, expected, counted_cash, cashier_note)
+         VALUES ($1,'submitted',$2,$3,$4,$5)`,
+        [day, req.user.id, JSON.stringify(summary), counted, String(b.note || "").slice(0, 500) || null]);
+      await payAudit(pool, req.user, "cashier_close", null, { day, expected: summary, countedCash: counted, difference: diff });
+      res.json({ ok: true, day, difference: diff });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+  });
+
+  app.get("/api/cashier/closings", auth, needRole(CASH_VIEW_ROLES), async (req, res) => {
+    try {
+      const to = isDay(req.query.to) ? req.query.to : cashToday();
+      let from = req.query.from;
+      if (!isDay(from)) { const d = new Date(to + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() - 30); from = d.toISOString().slice(0, 10); }
+      const agg = await pool.query(
+        `SELECT date::text AS day, payment_method, COUNT(*)::int AS n, COALESCE(SUM(amount),0)::bigint AS total
+           FROM transactions WHERE cashier_id IS NOT NULL AND date >= $1 AND date <= $2 GROUP BY date, payment_method`, [from, to]);
+      const cl = await pool.query(
+        `SELECT c.day::text AS day, c.status, c.expected, c.counted_cash, c.cashier_note, c.submitted_at, c.approved_at,
+                c.recounted_cash, c.difference, c.approver_note, s.name AS submitted_name, a.name AS approved_name
+           FROM cash_closings c LEFT JOIN users s ON s.id = c.submitted_by LEFT JOIN users a ON a.id = c.approved_by
+          WHERE c.day >= $1 AND c.day <= $2`, [from, to]);
+      const days = {};
+      for (const r of agg.rows) {
+        const d = (days[r.day] ||= { day: r.day, status: "open", count: 0, total: 0, cash: 0, terminal: 0, bank: 0 });
+        const m = CASH_METHODS.includes(r.payment_method) ? r.payment_method : "cash";
+        d.count += r.n; d.total += Number(r.total); d[m] += Number(r.total);
+      }
+      for (const c of cl.rows) {
+        const d = (days[c.day] ||= { day: c.day, status: "open", count: 0, total: 0, cash: 0, terminal: 0, bank: 0 });
+        d.status = c.status;
+        d.countedCash = c.counted_cash == null ? null : Number(c.counted_cash);
+        d.recountedCash = c.recounted_cash == null ? null : Number(c.recounted_cash);
+        d.difference = c.difference == null ? null : Number(c.difference);
+        d.cashierNote = c.cashier_note; d.approverNote = c.approver_note;
+        d.submittedName = c.submitted_name; d.approvedName = c.approved_name;
+        d.submittedAt = c.submitted_at; d.approvedAt = c.approved_at;
+      }
+      const list = Object.values(days).sort((x, y) => (x.day < y.day ? 1 : -1));
+      res.json({ from, to, days: list, awaiting: list.filter((d) => d.status !== "approved").length });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+  });
+
+  app.post("/api/cashier/closings/:day/approve", auth, needRole(CASH_APPROVE_ROLES), async (req, res) => {
+    const cl = await pool.connect();
+    try {
+      const day = req.params.day;
+      if (!isDay(day)) return res.status(400).json({ error: "Sana noto'g'ri" });
+      const b = req.body || {};
+      const c = await closingFor(pool, day);
+      if (!c) return res.status(404).json({ error: "Bu kun hali yopilmagan" });
+      if (c.status === "approved") return res.status(409).json({ error: "Bu kun allaqachon tasdiqlangan" });
+      if (c.submitted_by === req.user.id) return res.status(403).json({ error: "Kunni yopgan odam uni tasdiqlay olmaydi" });
+      const recounted = Math.round(Number(b.recountedCash));
+      if (!Number.isFinite(recounted) || recounted < 0) return res.status(400).json({ error: "Qayta sanalgan naqd pulni kiriting (0 bo'lsa ham)" });
+      const live = summarizeCash((await dayRows(pool, day)).rows);
+      const diff = recounted - live.cash;
+      if (diff !== 0 && String(b.note || "").trim().length < 3)
+        return res.status(400).json({ error: "Farq bor: izoh yozing" });
+      await cl.query("BEGIN");
+      await cl.query(
+        `UPDATE transactions SET approval_status = 'approved', approved_by = $1, approved_at = NOW()
+          WHERE cashier_id IS NOT NULL AND date = $2`, [req.user.id, day]);
+      await cl.query(
+        `UPDATE cash_closings SET status = 'approved', approved_by = $1, approved_at = NOW(), recounted_cash = $2,
+                difference = $3, approver_note = $4, expected = $5 WHERE day = $6`,
+        [req.user.id, recounted, diff, String(b.note || "").slice(0, 500) || null, JSON.stringify(live), day]);
+      await cl.query("COMMIT");
+      await payAudit(pool, req.user, "cashier_approve", null,
+        { day, expected: live, recountedCash: recounted, difference: diff, changedSinceClose: JSON.stringify(c.expected || {}) !== JSON.stringify(live) });
+      res.json({ ok: true, day, difference: diff });
+    } catch (err) {
+      try { await cl.query("ROLLBACK"); } catch (e) { /* nothing to roll back */ }
+      res.status(500).json({ error: err.message });
+    } finally { cl.release(); }
+  });
+
+  app.post("/api/cashier/closings/:day/reopen", auth, needRole(["admin"]), async (req, res) => {
+    try {
+      const day = req.params.day;
+      if (!isDay(day)) return res.status(400).json({ error: "Sana noto'g'ri" });
+      const reason = String((req.body || {}).reason || "").trim();
+      if (reason.length < 5) return res.status(400).json({ error: "Qayta ochish sababini yozing" });
+      const c = await closingFor(pool, day);
+      if (!c) return res.status(404).json({ error: "Bu kun yopilmagan" });
+      await pool.query(`DELETE FROM cash_closings WHERE day = $1`, [day]);
+      await pool.query(
+        `UPDATE transactions SET approval_status = 'pending', approved_by = NULL, approved_at = NULL
+          WHERE cashier_id IS NOT NULL AND date = $1`, [day]);
+      await payAudit(pool, req.user, "cashier_reopen", null, { day, reason, was: c });
+      res.json({ ok: true });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+  });
+}
+const receiptUpload = multer({
+  storage: multer.diskStorage({
+    destination: path.join(__dirname, "uploads"),
+    filename: (req, file, cb) =>
+      cb(null, "rcpt-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8) + path.extname(file.originalname).toLowerCase()),
+  }),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => cb(null, /\.(jpe?g|png|gif|pdf)$/i.test(file.originalname)),
+});
+setupCashier({ app, pool, auth, receiptUpload, syncLead: syncCandidatesFromLead });
+
 // ─── START SERVER ─────────────────────────────────────────────────────────────
 app.listen(PORT, async () => {
   console.log(`🚀 OneJobs CRM API running on port ${PORT}`);
@@ -3503,6 +3930,7 @@ $$ LANGUAGE plpgsql;`);
     await pool.query(`ALTER TABLE transactions ADD COLUMN IF NOT EXISTS emp_id INTEGER`);
     await pool.query(`ALTER TABLE transactions ADD COLUMN IF NOT EXISTS emp_name TEXT`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_txn_emp ON transactions(emp_id, date DESC)`);
+    try { await ensureCashierSchema(pool); } catch (e) { console.error("   Cashier schema error:", e.message); }
     await pool.query(`CREATE TABLE IF NOT EXISTS attendance (
       id SERIAL PRIMARY KEY,
       user_id INTEGER NOT NULL,

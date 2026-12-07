@@ -1447,7 +1447,7 @@ function Finance({
                             >
                               {type === "income" ? "+" : "-"}
                               {t.amount.toLocaleString()} so'm
-                              <span style={{fontSize:8,padding:"1px 5px",borderRadius:4,background:(t.paymentMethod||'cash')==="bank"?"#2563eb22":"#05966922",color:(t.paymentMethod||'cash')==="bank"?"#2563eb":"#059669",fontWeight:700,marginLeft:4}}>{(t.paymentMethod||'cash')==="bank"?"BANK":"NAQD"}</span>
+                              <span style={{fontSize:8,padding:"1px 5px",borderRadius:4,background:(t.paymentMethod||'cash')==="bank"?"#2563eb22":(t.paymentMethod||'cash')==="terminal"?"#7c3aed22":"#05966922",color:(t.paymentMethod||'cash')==="bank"?"#2563eb":(t.paymentMethod||'cash')==="terminal"?"#7c3aed":"#059669",fontWeight:700,marginLeft:4}}>{(t.paymentMethod||'cash')==="bank"?"BANK":(t.paymentMethod||'cash')==="terminal"?"TERMINAL":"NAQD"}</span>
                             </div>
                             {t.receipt && (
                               <span style={{ fontSize: 8, color: T.green }}>

@@ -30,6 +30,7 @@ import { leadsAPI, tasksAPI, txnAPI, usersAPI, notifAPI, extExpAPI, debtsAPI, co
 import { Vacancies } from "./Vacancies.jsx";
 import { Education } from "./Education.jsx";
 import { Attendance } from "./Attendance.jsx";
+import { CashierApp } from "./Cashier.jsx";
 import { EmployerPortal } from "./EmployerPortal.jsx";
 import { PartnerPortal } from "./PartnerPortal.jsx";
 import { ImportModal } from "./ImportModal.jsx";
@@ -366,6 +367,11 @@ const deleteLead = useCallback(async (id) => {
   if (payload.role === "employer") setPage("employer");
   else if (payload.role === "finance_manager") setPage("finance");
 
+  if (payload.role === "cashier") {
+    setUser({ id: payload.id, username: payload.username, name: payload.name, role: "cashier", token: tok });
+    return;
+  }
+
   fetch(`${import.meta.env.VITE_API_URL}/api/users`, {
   headers: {
     Authorization: `Bearer ${tok}`
@@ -391,7 +397,7 @@ const deleteLead = useCallback(async (id) => {
 
   // ── Load all data when user is set ─────────────────────────────────────────
   useEffect(()=>{
-    if(!user) return;
+    if(!user || user.role==="cashier") return;
 
     const loadAll = async (silent=false) => {
       if(silent) setRefreshing(true); else setAppLoading(true);
@@ -426,6 +432,7 @@ const deleteLead = useCallback(async (id) => {
           empId:t.emp_id||null, empName:t.emp_name||"", by:t.created_by,
           paymentMethod:t.payment_method||'cash',
           source:t.source||'balance',
+          account:t.account||'', reference:t.reference||'', approval:t.approval_status||'', cashierId:t.cashier_id||null,
         })));
         if(extExpsRes?.length) setExtExps(extExpsRes);
         if(debtsRes?.length) setDebts(debtsRes);
@@ -561,6 +568,7 @@ const deleteLead = useCallback(async (id) => {
 
   if(!user)return <Login onLogin={u=>{setUser(u);setPage(u.role==="finance_manager"?"finance":u.role==="employer"?"employer":u.role==="partner"?"partner":"pipeline");}} team={team} roles={roles}/>;
   const perm=roles[user.role]||{};
+  if(user.role==="cashier") return <ThemeCtx.Provider value={T}><CashierApp user={user} onLogout={doLogout}/></ThemeCtx.Provider>;
   // Hard page guard: restricted roles can ONLY ever render their own portal,
   // no matter what `page` holds (session restore, stale state, crafted URL).
   const FORCED_PAGE = { partner: "partner", employer: "employer" };

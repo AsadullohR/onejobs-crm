@@ -50,6 +50,7 @@ const INIT_ROLES = {
   hujjatchi:{label:"Hujjatchi", color:"#8b5cf6",canOwner:true, canFin:false,canSalary:false,canEdit:false,canCfg:false,canTeam:false, seeAll:true, canTakeUnassigned:true, canChangeOwner:false,canEditVacancy:false},
   partner: {label:"Hamkor",     color:"#6b7280",canOwner:false,canFin:false,canSalary:false,canEdit:false,canCfg:false,canTeam:false, seeAll:false,canTakeUnassigned:false,canChangeOwner:false,canEditVacancy:false},
   employer:{label:"Ish Beruvchi",color:"#0891b2",canOwner:false,canFin:false,canSalary:false,canEdit:false,canCfg:false,canTeam:false, seeAll:false,canTakeUnassigned:false,canChangeOwner:false,canEditVacancy:true},
+  cashier:{label:"Kassir",color:"#f59e0b",canOwner:false,canFin:false,canSalary:false,canEdit:false,canCfg:false,canTeam:false,seeAll:false,canTakeUnassigned:false,canChangeOwner:false,canEditVacancy:false},
   finance_manager:{label:"Moliya Menejer",color:"#10b981",canOwner:false,canFin:true,canSalary:true,canEdit:false,canCfg:false,canTeam:false,seeAll:true,canTakeUnassigned:false,canChangeOwner:false},
 };
 

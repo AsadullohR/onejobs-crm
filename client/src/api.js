@@ -61,6 +61,7 @@ async function req(method, path, body) {
     const err = new Error(data.error || `HTTP ${res.status}`);
     err.status = res.status;
     if (data.duplicates) err.duplicates = data.duplicates;
+    if (data.duplicate) err.duplicate = true;
     throw err;
   }
 
@@ -121,6 +122,28 @@ export const leadsAPI = {
   setStatus: (id, status) => req("PUT", `/api/leads/${id}/status`, { status }),
   delete: (id) => req("DELETE", `/api/leads/${id}`),
   bulkImport: (leads) => req("POST", "/api/leads/bulk", { leads }),
+};
+
+export const cashierAPI = {
+  config: () => req("GET", "/api/cashier/config"),
+  clients: (q) => req("GET", `/api/cashier/clients?q=${encodeURIComponent(q)}`),
+  day: (day) => req("GET", `/api/cashier/day${day ? "?day=" + day : ""}`),
+  add: (body) => req("POST", "/api/cashier/payments", body),
+  close: (body) => req("POST", "/api/cashier/close", body),
+  closings: (from, to) => req("GET", `/api/cashier/closings?from=${from || ""}&to=${to || ""}`),
+  approve: (day, body) => req("POST", `/api/cashier/closings/${day}/approve`, body),
+  reopen: (day, body) => req("POST", `/api/cashier/closings/${day}/reopen`, body),
+  uploadReceipt: async (file) => {
+    const token = _token || localStorage.getItem("onejobs_token");
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetch(`${API}/api/cashier/receipt`, {
+      method: "POST", headers: token ? { Authorization: `Bearer ${token}` } : {}, body: fd,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data;
+  },
 };
 
 export const txnAPI = {

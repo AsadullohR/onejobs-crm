@@ -10,6 +10,8 @@ const ORIGINS = {
   other:    { label: "Boshqa",  c: "#64748b" },
 };
 const PAGE = 200;
+const METHOD_LABEL = { cash: "NAQD", bank: "BANK", terminal: "TERMINAL" };
+const METHOD_COLOR = { cash: "#059669", bank: "#2563eb", terminal: "#7c3aed" };
 const todayISO = () => new Date().toISOString().slice(0, 10);
 
 function useNarrow() {
@@ -55,6 +57,8 @@ function AllTransactions({ txns, extExps, leads }) {
         desc: t.desc || "",
         amount: Number(t.amount) || 0,
         method: t.paymentMethod || "cash",
+        account: t.account || "",
+        status: t.approval || "",
       });
     }
     for (const e of extExps) {
@@ -69,6 +73,8 @@ function AllTransactions({ txns, extExps, leads }) {
         desc: e.description || "",
         amount: Number(e.amount) || 0,
         method: e.paymentMethod || e.payment_method || "cash",
+        account: "",
+        status: "",
       });
     }
     return out.sort((a, b) => (b.date > a.date ? 1 : b.date < a.date ? -1 : 0));
@@ -106,9 +112,9 @@ function AllTransactions({ txns, extExps, leads }) {
 
   const exportCsv = () => {
     const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const head = ["Sana", "Tur", "Manba", "Kim / Mijoz", "ID", "Kategoriya", "Izoh", "Summa", "To'lov usuli"];
+    const head = ["Sana", "Tur", "Manba", "Kim / Mijoz", "ID", "Kategoriya", "Izoh", "Summa", "To'lov usuli", "Hisob", "Holat"];
     const lines = filtered.map((r) =>
-      [r.date, r.kind === "income" ? "Kirim" : "Chiqim", ORIGINS[r.origin].label, r.who, r.leadId, r.cat, r.desc, r.amount, r.method === "bank" ? "Bank" : "Naqd"].map(esc).join(","));
+      [r.date, r.kind === "income" ? "Kirim" : "Chiqim", ORIGINS[r.origin].label, r.who, r.leadId, r.cat, r.desc, r.amount, (METHOD_LABEL[r.method] || "NAQD"), r.account, r.status === "pending" ? "Kutmoqda" : r.status === "approved" ? "Tasdiqlangan" : ""].map(esc).join(","));
     const blob = new Blob(["﻿" + head.map(esc).join(",") + "\n" + lines.join("\n")], { type: "text/csv" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -163,7 +169,7 @@ function AllTransactions({ txns, extExps, leads }) {
           <button key={k} onClick={() => { setKind(k); setShown(PAGE); }} style={chip(kind === k, c)}>{lb}</button>
         ))}
         <select value={method} onChange={(e) => setMethod(e.target.value)} style={{ ...inpS, width: 110 }}>
-          <option value="all">Barcha usul</option><option value="cash">Naqd</option><option value="bank">Bank</option>
+          <option value="all">Barcha usul</option><option value="cash">Naqd</option><option value="bank">Bank</option><option value="terminal">Terminal</option>
         </select>
         <select value={cat} onChange={(e) => { setCat(e.target.value); setShown(PAGE); }} style={{ ...inpS, width: 160 }}>
           <option value="all">Barcha kategoriya</option>
@@ -186,7 +192,8 @@ function AllTransactions({ txns, extExps, leads }) {
               </div>
               <div style={{ textAlign: "right", flexShrink: 0 }}>
                 <div style={{ fontSize: 13, fontWeight: 800, color: r.kind === "income" ? T.green : T.red }}>{r.kind === "income" ? "+" : "−"}{fmtMs(r.amount)}</div>
-                <div style={{ fontSize: 9, fontWeight: 700, color: r.method === "bank" ? "#2563eb" : "#059669" }}>{r.method === "bank" ? "BANK" : "NAQD"}</div>
+                <div style={{ fontSize: 9, fontWeight: 700, color: METHOD_COLOR[r.method] || "#059669" }}>{METHOD_LABEL[r.method] || "NAQD"}{r.account ? ` · ${r.account}` : ""}</div>
+                {r.status === "pending" && <div style={{ fontSize: 8, fontWeight: 700, color: "#d97706" }}>KUTMOQDA</div>}
               </div>
             </div>
           ))}
@@ -214,7 +221,7 @@ function AllTransactions({ txns, extExps, leads }) {
                 <td style={{ ...td, textAlign: "right", fontWeight: 700, whiteSpace: "nowrap", color: r.kind === "income" ? T.green : T.red }}>
                   {r.kind === "income" ? "+" : "−"}{fmtMs(r.amount)}
                 </td>
-                <td style={{ ...td, fontSize: 10, fontWeight: 700, color: r.method === "bank" ? "#2563eb" : "#059669" }}>{r.method === "bank" ? "BANK" : "NAQD"}</td>
+                <td style={{ ...td, fontSize: 10, fontWeight: 700, color: METHOD_COLOR[r.method] || "#059669" }}>{METHOD_LABEL[r.method] || "NAQD"}{r.account ? ` · ${r.account}` : ""}{r.status === "pending" && <div style={{ color: "#d97706", fontSize: 9 }}>KUTMOQDA</div>}</td>
               </tr>
             ))}
             {!filtered.length && <tr><td colSpan={7} style={{ ...td, textAlign: "center", color: T.muted, padding: 28 }}>Operatsiya topilmadi</td></tr>}
