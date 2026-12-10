@@ -511,6 +511,7 @@ app.post("/api/leads", auth, async (req, res) => {
     // bulk actions, a drawer saved before its full load) sends `true` where the
     // image belongs. That must mean "unchanged" -- writing it would replace the
     // stored image with the text "true". An explicit null still clears it.
+    const isPlainObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
     const isRcptPlaceholder = (v) => v === true || v === "true";
     const keepRcpt = {
       xba: isRcptPlaceholder(l.xbaReceipt), q1: isRcptPlaceholder(l.q1Receipt),
@@ -531,7 +532,16 @@ app.post("/api/leads", auth, async (req, res) => {
       ON CONFLICT (id) DO UPDATE SET
         name=$2, phone=$3, telegram=$4, status=$5, country=$6, sector=$7, position=$8, source=$9, gender=$10,
         comment=$11, note=$12, owner_sales=$13, owner_consult=$14, owner_docs=$15, q1=$16, q2=$17, q3=$18, xba=$19,
-        kpi_sales=$20, kpi_consult=$21, kpi_docs=$22, cv=$23, docs=$24, history=$25,
+        kpi_sales=$20, kpi_consult=$21, kpi_docs=$22,
+        -- cv / docs / history are NOT in the leads list (too heavy), so a save
+        -- built from list data (Finance "Tugagan", a drawer saved before its
+        -- full load, a duplicate-phone open) carries {} / [] for them. Plain
+        -- assignment would blank what is stored. Merge the objects instead (a
+        -- field cleared in the form arrives as "" and still overwrites), and
+        -- never let an empty history replace a stored one.
+        cv=COALESCE(leads.cv, '{}'::jsonb) || $23::jsonb,
+        docs=COALESCE(leads.docs, '{}'::jsonb) || $24::jsonb,
+        history=CASE WHEN jsonb_array_length($25::jsonb) = 0 THEN COALESCE(leads.history, '[]'::jsonb) ELSE $25::jsonb END,
         last_contact=$26, contract_date=$27, interview_date=$28, dest=$29, sof_foyda=$30,
         quality=$31, quality_note=$32,
         xba_date=$33, q1_date=$34, q2_date=$35, q3_date=$36,
@@ -570,9 +580,9 @@ app.post("/api/leads", auth, async (req, res) => {
         l.kpiSales || false,
         l.kpiConsult || false,
         l.kpiDocs || false,
-        JSON.stringify(l.cv || {}),
-        JSON.stringify(l.docs || {}),
-        JSON.stringify(l.history || []),
+        JSON.stringify(isPlainObj(l.cv) ? l.cv : {}),
+        JSON.stringify(isPlainObj(l.docs) ? l.docs : {}),
+        JSON.stringify(Array.isArray(l.history) ? l.history : []),
         l.lastContact || null,
         l.contractDate || null,
         l.interviewDate || null,
