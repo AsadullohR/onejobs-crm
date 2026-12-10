@@ -35,6 +35,10 @@ const [form,setForm]=useState({
 });
   const [tab,setTab]=useState("info");
   const [saving,setSaving]=useState(false);
+  // The drawer opens at once from list data (no notes/CV) and swaps in the full
+  // record a moment later. Saving in between would send a notes list that is
+  // missing everything already stored, so hold the button until it arrives.
+  const loadingFull=lead._listOnly===true;
   const [note,setNote]=useState("");
   const [tTitle,setTTitle]=useState(""); const [tDue,setTDue]=useState(""); const [tAsgn,setTAsgn]=useState(user.id);
   const [showCV,setShowCV]=useState(false);
@@ -611,14 +615,14 @@ const [form,setForm]=useState({
       {/* Footer */}
       <div style={{padding:"10px 16px",borderTop:`1px solid ${T.border}`,display:"flex",gap:7,background:T.card,flexShrink:0}}>
         <button onClick={onClose} style={{flex:1,padding:"9px",borderRadius:7,background:T.card2,color:T.text,border:`1px solid ${T.border}`,cursor:"pointer",fontSize:12,fontWeight:600}}>Bekor</button>
-        <button disabled={saving} onClick={async()=>{ if(saving) return; setSaving(true); try{
+        <button disabled={saving||loadingFull} onClick={async()=>{ if(saving||loadingFull) return; setSaving(true); try{
           const saved = await onSave(form);
           const realId = saved?.id;
           if(pendingTasks.length && realId && !String(realId).startsWith("tmp-")){
             pendingTasks.forEach(pt=>onAddTask({...pt,leadId:realId}));
             setPendingTasks([]);
           }
-        } finally { setSaving(false); } }} style={{flex:2,padding:"9px",borderRadius:7,background:T.accent,color:"#fff",fontWeight:700,border:"none",cursor:saving?"default":"pointer",fontSize:12,opacity:saving?0.6:1}}>{saving?"⏳ Saqlanmoqda...":"💾 Saqlash"}</button>
+        } finally { setSaving(false); } }} style={{flex:2,padding:"9px",borderRadius:7,background:T.accent,color:"#fff",fontWeight:700,border:"none",cursor:(saving||loadingFull)?"default":"pointer",fontSize:12,opacity:(saving||loadingFull)?0.6:1}}>{saving?"⏳ Saqlanmoqda...":loadingFull?"⏳ Yuklanmoqda...":"💾 Saqlash"}</button>
       </div>
     </div>
   </div>;
