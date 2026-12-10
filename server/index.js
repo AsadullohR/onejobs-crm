@@ -3484,6 +3484,22 @@ async function ensureCashierSchema(db) {
     difference     BIGINT,
     approver_note  TEXT
   )`);
+  // Money the cashier hands to the G'azna (Moliya manager). It is a transfer,
+  // NOT an expense: it never touches transactions, so general income/expense/
+  // profit numbers are unaffected. pending -> confirmed by the manager.
+  await db.query(`CREATE TABLE IF NOT EXISTS cash_handovers (
+    id           BIGSERIAL PRIMARY KEY,
+    day          DATE NOT NULL,
+    method       TEXT NOT NULL,
+    amount       BIGINT NOT NULL,
+    status       TEXT NOT NULL DEFAULT 'pending',
+    note         TEXT,
+    created_by   INTEGER,
+    created_at   TIMESTAMPTZ DEFAULT NOW(),
+    confirmed_by INTEGER,
+    confirmed_at TIMESTAMPTZ
+  )`);
+  await db.query(`CREATE INDEX IF NOT EXISTS idx_handover_day ON cash_handovers(day)`);
   await db.query(`CREATE TABLE IF NOT EXISTS payment_audit (
     id        BIGSERIAL PRIMARY KEY,
     at        TIMESTAMPTZ DEFAULT NOW(),
@@ -3514,6 +3530,36 @@ function summarizeCash(rows) {
     if (m !== "cash") { const k = r.account || "—"; out.byAccount[k] = (out.byAccount[k] || 0) + a; }
   }
   return out;
+}
+
+// The cashier's running drawer, one line for cash and one for terminal:
+//   opening (carried over) + received today - handed to G'azna = closing.
+// Bank payments go straight to the bank account, so they are not in the drawer.
+// Opening is computed from history (never stored), so it cannot drift.
+// Handovers that the manager rejected do not count as handed over.
+const LEDGER_METHODS = ["cash", "terminal"];
+async function cashLedger(db, day) {
+  const inc = await db.query(
+    `SELECT payment_method AS m, COALESCE(SUM(amount) FILTER (WHERE date < $1),0)::bigint AS before,
+            COALESCE(SUM(amount) FILTER (WHERE date = $1),0)::bigint AS today
+       FROM transactions WHERE cashier_id IS NOT NULL AND date <= $1 GROUP BY payment_method`, [day]);
+  const out = await db.query(
+    `SELECT method AS m, COALESCE(SUM(amount) FILTER (WHERE day < $1),0)::bigint AS before,
+            COALESCE(SUM(amount) FILTER (WHERE day = $1),0)::bigint AS today
+       FROM cash_handovers WHERE status <> 'rejected' AND day <= $1 GROUP BY method`, [day]);
+  const L = {};
+  for (const m of LEDGER_METHODS) L[m] = { opening: 0, income: 0, handed: 0, closing: 0 };
+  for (const r of inc.rows) {
+    const m = LEDGER_METHODS.includes(r.m) ? r.m : (r.m === "bank" ? null : "cash");
+    if (!m) continue;
+    L[m].opening += Number(r.before); L[m].income += Number(r.today);
+  }
+  for (const r of out.rows) {
+    if (!L[r.m]) continue;
+    L[r.m].opening -= Number(r.before); L[r.m].handed += Number(r.today);
+  }
+  for (const m of LEDGER_METHODS) L[m].closing = L[m].opening + L[m].income - L[m].handed;
+  return L;
 }
 
 async function cashConfig(db) {
@@ -3682,6 +3728,12 @@ function setupCashier({ app, pool, auth, receiptUpload, syncLead }) {
           status: r.approval_status, createdAt: r.created_at, cashierName: r.cashier_name,
         })),
         summary: summarizeCash(rows),
+        ledger: await cashLedger(pool, day),
+        handovers: (await pool.query(
+          `SELECT h.id, h.method, h.amount, h.status, h.note, h.created_at, h.confirmed_at, u.name AS by_name
+             FROM cash_handovers h LEFT JOIN users u ON u.id = h.created_by WHERE h.day = $1 ORDER BY h.created_at`, [day]))
+          .rows.map((h) => ({ id: Number(h.id), method: h.method, amount: Number(h.amount), status: h.status, note: h.note,
+                              createdAt: h.created_at, confirmedAt: h.confirmed_at, byName: h.by_name })),
         closing: await closingFor(pool, day),
       });
     } catch (err) { res.status(500).json({ error: err.message }); }
@@ -3696,7 +3748,9 @@ function setupCashier({ app, pool, auth, receiptUpload, syncLead }) {
       if (!Number.isFinite(counted) || counted < 0) return res.status(400).json({ error: "Sanalgan naqd pulni kiriting (0 bo'lsa ham)" });
       if (await closingFor(pool, day)) return res.status(409).json({ error: "Bu kun allaqachon yopilgan" });
       const summary = summarizeCash((await dayRows(pool, day)).rows);
-      const diff = counted - summary.cash;
+      const ledger = await cashLedger(pool, day);
+      summary.ledger = ledger;
+      const diff = counted - ledger.cash.closing;
       if (diff !== 0 && String(b.note || "").trim().length < 3)
         return res.status(400).json({ error: "Naqd pul kassadagi bilan mos emas: izoh yozing" });
       await pool.query(
@@ -3705,6 +3759,41 @@ function setupCashier({ app, pool, auth, receiptUpload, syncLead }) {
         [day, req.user.id, JSON.stringify(summary), counted, String(b.note || "").slice(0, 500) || null]);
       await payAudit(pool, req.user, "cashier_close", null, { day, expected: summary, countedCash: counted, difference: diff });
       res.json({ ok: true, day, difference: diff });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+  });
+
+  // Cashier hands cash / terminal money to the G'azna. Today only, open day only,
+  // never more than the drawer holds. Stays "pending" until the manager confirms.
+  app.post("/api/cashier/handovers", auth, needRole(CASH_ENTER_ROLES), async (req, res) => {
+    try {
+      const b = req.body || {};
+      const amount = Math.round(Number(b.amount));
+      const method = String(b.method || "");
+      if (!LEDGER_METHODS.includes(method)) return res.status(400).json({ error: "Naqd yoki terminalni tanlang" });
+      if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ error: "Summani to'g'ri kiriting" });
+      const day = cashToday();
+      if (await closingFor(pool, day)) return res.status(409).json({ error: "Bugungi kun yopilgan" });
+      const L = await cashLedger(pool, day);
+      if (amount > L[method].closing)
+        return res.status(400).json({ error: `Kassada ${method === "cash" ? "naqd" : "terminal"} yetarli emas: ${L[method].closing} so'm bor` });
+      const { rows } = await pool.query(
+        `INSERT INTO cash_handovers (day, method, amount, note, created_by) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
+        [day, method, amount, String(b.note || "").slice(0, 300) || null, req.user.id]);
+      await payAudit(pool, req.user, "cashier_handover", null, { id: Number(rows[0].id), day, method, amount });
+      res.json({ ok: true, id: Number(rows[0].id) });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+  });
+
+  // Undo a mistaken handover: only while it is still pending and the day is open.
+  app.delete("/api/cashier/handovers/:id", auth, needRole(CASH_ENTER_ROLES), async (req, res) => {
+    try {
+      const h = (await pool.query(`SELECT id, method, amount, status, day::text AS day FROM cash_handovers WHERE id = $1`, [req.params.id])).rows[0];
+      if (!h) return res.status(404).json({ error: "Topilmadi" });
+      if (h.status !== "pending") return res.status(409).json({ error: "Menejer qabul qilgan o'tkazmani bekor qilib bo'lmaydi" });
+      if (await closingFor(pool, h.day)) return res.status(409).json({ error: "Kun yopilgan" });
+      await pool.query(`DELETE FROM cash_handovers WHERE id = $1`, [h.id]);
+      await payAudit(pool, req.user, "cashier_handover_undo", null, { id: Number(h.id), method: h.method, amount: Number(h.amount) });
+      res.json({ ok: true });
     } catch (err) { res.status(500).json({ error: err.message }); }
   });
 
@@ -3755,7 +3844,8 @@ function setupCashier({ app, pool, auth, receiptUpload, syncLead }) {
       const recounted = Math.round(Number(b.recountedCash));
       if (!Number.isFinite(recounted) || recounted < 0) return res.status(400).json({ error: "Qayta sanalgan naqd pulni kiriting (0 bo'lsa ham)" });
       const live = summarizeCash((await dayRows(pool, day)).rows);
-      const diff = recounted - live.cash;
+      live.ledger = await cashLedger(pool, day);
+      const diff = recounted - live.ledger.cash.closing;
       if (diff !== 0 && String(b.note || "").trim().length < 3)
         return res.status(400).json({ error: "Farq bor: izoh yozing" });
       await cl.query("BEGIN");

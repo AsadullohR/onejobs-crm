@@ -130,6 +130,8 @@ export const cashierAPI = {
   day: (day) => req("GET", `/api/cashier/day${day ? "?day=" + day : ""}`),
   add: (body) => req("POST", "/api/cashier/payments", body),
   close: (body) => req("POST", "/api/cashier/close", body),
+  handover: (body) => req("POST", "/api/cashier/handovers", body),
+  undoHandover: (id) => req("DELETE", `/api/cashier/handovers/${id}`),
   closings: (from, to) => req("GET", `/api/cashier/closings?from=${from || ""}&to=${to || ""}`),
   approve: (day, body) => req("POST", `/api/cashier/closings/${day}/approve`, body),
   reopen: (day, body) => req("POST", `/api/cashier/closings/${day}/reopen`, body),
