@@ -362,7 +362,91 @@ function ClosingPanel({ day, closing, summary, cfg, onDone }) {
   );
 }
 
-// ─── One day ─────────────────────────────────────────────────────────────────
+// ─── Drawer ledger: opening + received - handed to G'azna = closing ──────────
+function LedgerBox({ data, canEnter, isToday, onChanged }) {
+  const T = useT();
+  const inpS = inp(T);
+  const [method, setMethod] = useState("cash");
+  const [amount, setAmount] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const L = data.ledger;
+  if (!L) return null;
+  const open = canEnter && isToday && !data.closing;
+  const card = { background: T.card, border: `1px solid ${T.border}`, borderRadius: 14, padding: "14px 16px", marginBottom: 14 };
+  const th = { fontSize: 9, fontWeight: 700, color: T.muted, textTransform: "uppercase", padding: "6px 8px", textAlign: "right" };
+  const td = { fontSize: 13, padding: "8px", textAlign: "right", color: T.text, borderTop: `1px solid ${T.border}` };
+  const give = async () => {
+    setErr("");
+    const amt = Number(amount);
+    if (!amt || amt <= 0) return setErr("Summani kiriting");
+    if (amt > L[method].closing) return setErr(`Kassada yetarli emas: ${fmtMs(L[method].closing)} so'm bor`);
+    if (!window.confirm(`${fmtMs(amt)} so'm ${method === "cash" ? "naqd" : "terminal"} G'aznaga topshirilsinmi?`)) return;
+    setBusy(true);
+    try { await cashierAPI.handover({ method, amount: amt, note }); setAmount(""); setNote(""); onChanged && onChanged(); }
+    catch (ex) { setErr(ex.message); }
+    setBusy(false);
+  };
+  const undo = async (id) => {
+    if (!window.confirm("Bu topshirishni bekor qilasizmi?")) return;
+    try { await cashierAPI.undoHandover(id); onChanged && onChanged(); } catch (ex) { alert(ex.message); }
+  };
+  return (
+    <div style={card}>
+      <div style={{ fontSize: 13, fontWeight: 800, color: T.text }}>🧮 Kassa hisobi</div>
+      <div style={{ overflowX: "auto" }}>
+        <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 420 }}>
+          <thead><tr><th style={{ ...th, textAlign: "left" }}></th>{["Kun boshi", "Kirim", "G'aznaga", "Kun oxiri"].map((h) => <th key={h} style={th}>{h}</th>)}</tr></thead>
+          <tbody>
+            {["cash", "terminal"].map((m) => (
+              <tr key={m}>
+                <td style={{ ...td, textAlign: "left", fontWeight: 800, color: METHODS[m].c }}>{METHODS[m].icon} {METHODS[m].label}</td>
+                <td style={td}>{fmtMs(L[m].opening)}</td>
+                <td style={{ ...td, color: "#16a34a" }}>+{fmtMs(L[m].income)}</td>
+                <td style={{ ...td, color: "#d97706" }}>−{fmtMs(L[m].handed)}</td>
+                <td style={{ ...td, fontWeight: 900 }}>{fmtMs(L[m].closing)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div style={{ fontSize: 10, color: T.muted, marginTop: 6 }}>Bank to'lovlari to'g'ridan-to'g'ri bankka tushadi, kassaga kirmaydi. G'aznaga topshirish xarajat emas.</div>
+
+      {(data.handovers || []).length > 0 && (
+        <div style={{ marginTop: 10 }}>
+          {data.handovers.map((h) => (
+            <div key={h.id} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12, padding: "5px 0", borderTop: `1px solid ${T.border}`, color: T.text }}>
+              <span style={{ color: T.muted, width: 44 }}>{fmtTime(h.createdAt)}</span>
+              <span style={{ flex: 1 }}>{METHODS[h.method].icon} {fmtMs(h.amount)} so'm → G'azna{h.note ? ` · ${h.note}` : ""}</span>
+              <Chip c={h.status === "confirmed" ? "#16a34a" : h.status === "rejected" ? "#dc2626" : "#d97706"}>
+                {h.status === "confirmed" ? "Qabul qilindi" : h.status === "rejected" ? "Rad etildi" : "Kutmoqda"}</Chip>
+              {open && h.status === "pending" && <button type="button" onClick={() => undo(h.id)}
+                style={{ border: `1px solid ${T.border}`, background: "transparent", color: T.muted, borderRadius: 7, padding: "3px 8px", fontSize: 11, cursor: "pointer", fontFamily: "inherit" }}>Bekor</button>}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {open && (
+        <>
+          <Label>G'aznaga topshirish</Label>
+          <Seg value={method} onChange={setMethod} options={["cash", "terminal"].map((m) => ({ k: m, label: `${METHODS[m].icon} ${METHODS[m].label}`, c: METHODS[m].c, grow: true }))} />
+          <div style={{ height: 8 }} />
+          <MoneyInput value={amount} onChange={setAmount} placeholder="0" style={{ ...inpS, height: 44, fontSize: 18, fontWeight: 800, textAlign: "right" }} />
+          <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Izoh (ixtiyoriy)" style={{ ...inpS, height: 38, marginTop: 8 }} />
+          {err && <div style={{ marginTop: 8, color: T.red, fontSize: 12, fontWeight: 600 }}>⚠️ {err}</div>}
+          <button type="button" disabled={busy} onClick={give}
+            style={{ marginTop: 10, width: "100%", height: 44, borderRadius: 11, border: "none", background: "#7c3aed", color: "#fff", fontSize: 14, fontWeight: 800, cursor: "pointer", opacity: busy ? 0.6 : 1, fontFamily: "inherit" }}>
+            📤 G'aznaga topshirish
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ─── One day ──
 function DayView({ day, cfg, onChanged }) {
   const T = useT();
   const [data, setData] = useState(null);
@@ -386,9 +470,10 @@ function DayView({ day, cfg, onChanged }) {
       </div>
       {cfg.canEnter && isToday && !data.closing && <PaymentForm cfg={cfg} onSaved={changed} />}
       <TotalsBar summary={data.summary} />
+      <LedgerBox data={data} canEnter={cfg.canEnter} isToday={isToday} onChanged={changed} />
       <DayTable payments={data.payments} />
-      {cfg.canEnter && !data.closing && data.payments.length > 0 && <CloseBox day={data.day} summary={data.summary} onDone={changed} />}
-      {data.closing && <ClosingPanel day={data.day} closing={data.closing} summary={data.summary} cfg={cfg} onDone={changed} />}
+      {cfg.canEnter && !data.closing && data.payments.length > 0 && <CloseBox day={data.day} summary={{ ...data.summary, cash: data.ledger ? data.ledger.cash.closing : data.summary.cash }} onDone={changed} />}
+      {data.closing && <ClosingPanel day={data.day} closing={data.closing} summary={{ ...data.summary, cash: data.ledger ? data.ledger.cash.closing : data.summary.cash }} cfg={cfg} onDone={changed} />}
     </div>
   );
 }
