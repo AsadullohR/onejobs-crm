@@ -148,6 +148,14 @@ export const cashierAPI = {
   },
 };
 
+export const gaznaAPI = {
+  get: () => req("GET", "/api/gazna"),
+  confirm: (id) => req("POST", `/api/gazna/handovers/${id}/confirm`, {}),
+  reject: (id, reason) => req("POST", `/api/gazna/handovers/${id}/reject`, { reason }),
+  deposit: (body) => req("POST", "/api/gazna/deposits", body),
+  opening: (cash) => req("POST", "/api/gazna/opening", { cash }),
+};
+
 export const txnAPI = {
   getAll: (params = {}) => {
     const q = new URLSearchParams(params).toString();

@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useT } from "./theme.js";
 import { inp, fmtMs, MoneyInput } from "./helpers.jsx";
-import { cashierAPI } from "./api.js";
+import { cashierAPI, gaznaAPI } from "./api.js";
 
 // ─── KASSA (cashier) ──────────────────────────────────────────────────────────
 // CashierApp: the whole app for the "cashier" role (nothing else is reachable).
@@ -548,6 +548,98 @@ function KassaTab() {
   );
 }
 
+// ─── G'AZNA (Moliya manager's safe) ──────────────────────────────────────────
+function GaznaTab() {
+  const T = useT();
+  const inpS = inp(T);
+  const [d, setD] = useState(null);
+  const [err, setErr] = useState("");
+  const [method, setMethod] = useState("cash");
+  const [amount, setAmount] = useState("");
+  const [note, setNote] = useState("");
+  const [open, setOpen] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => gaznaAPI.get().then((x) => { setD(x); setErr(""); }).catch((e) => setErr(e.message)), []);
+  useEffect(() => { load(); }, [load]);
+  if (err && !d) return <div style={{ color: T.red, fontSize: 12 }}>⚠️ {err}</div>;
+  if (!d) return <div style={{ color: T.muted, fontSize: 12 }}>Yuklanmoqda…</div>;
+  const s = d.state;
+  const card = { background: T.card, border: `1px solid ${T.border}`, borderRadius: 14, padding: "14px 16px", marginBottom: 14 };
+  const run = async (fn) => { setBusy(true); setErr(""); try { await fn(); await load(); } catch (ex) { setErr(ex.message); } setBusy(false); };
+  const confirm = (h) => window.confirm(`${fmtMs(h.amount)} so'm ${h.method === "cash" ? "naqd" : "terminal"} pulni qabul qildingizmi? Pulni sanab ko'ring.`) && run(() => gaznaAPI.confirm(h.id));
+  const reject = (h) => { const r = window.prompt("Rad etish sababi:"); if (r) run(() => gaznaAPI.reject(h.id, r)); };
+  const deposit = () => {
+    const amt = Number(amount);
+    if (!amt || amt <= 0) return setErr("Summani kiriting");
+    if (!window.confirm(`${fmtMs(amt)} so'm ${method === "cash" ? "naqd" : "terminal"} bankka topshirildimi?`)) return;
+    run(async () => { await gaznaAPI.deposit({ method, amount: amt, note }); setAmount(""); setNote(""); });
+  };
+  const box = (lb, v, c, sub) => (
+    <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, padding: "10px 12px" }}>
+      <div style={{ fontSize: 9, fontWeight: 700, color: T.muted, letterSpacing: "0.06em" }}>{lb}</div>
+      <div style={{ fontSize: 18, fontWeight: 900, color: c }}>{fmtMs(v)}</div>
+      {sub && <div style={{ fontSize: 9, color: T.muted }}>{sub}</div>}
+    </div>
+  );
+  const log = [
+    ...d.deposits.map((x) => ({ at: x.createdAt, t: `🏦 Bankka: ${METHODS[x.method].icon} ${fmtMs(x.amount)} so'm`, w: x.byName })),
+    ...d.recent.map((x) => ({ at: x.at, t: `${x.status === "confirmed" ? "✅ Qabul" : "✖ Rad"}: ${METHODS[x.method].icon} ${fmtMs(x.amount)} so'm (${x.byName || "—"})${x.reason ? " — " + x.reason : ""}`, w: x.confName })),
+  ].sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 25);
+  return (
+    <div style={{ maxWidth: 900, margin: "0 auto" }}>
+      <div style={{ fontSize: 15, fontWeight: 900, color: T.text, marginBottom: 4 }}>🏛 G'azna</div>
+      <div style={{ fontSize: 11, color: T.muted, marginBottom: 12 }}>Kassir topshirgan pul shu yerda qabul qilinadi. Terminal puli bankka topshirilmaguncha bank oldidagi qarz hisoblanadi.</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 8, marginBottom: 14 }}>
+        {box("💵 NAQD (G'aznada)", s.cash, METHODS.cash.c, `jami kirim ${fmtMs(s.cashIn)} · xarajat ${fmtMs(s.expenses)}`)}
+        {box("💳 TERMINAL (bank oldidagi qarz)", s.terminalDebt, METHODS.terminal.c, `shundan hozir G'aznada: ${fmtMs(s.terminalOnHand)}`)}
+        {s.borrowed > 0 && box("↔ Terminaldan olingan", s.borrowed, "#d97706", "naqd xarajat uchun ishlatilgan, bankka qaytariladi")}
+      </div>
+      {err && <div style={{ color: T.red, fontSize: 12, fontWeight: 600, marginBottom: 10 }}>⚠️ {err}</div>}
+
+      <div style={card}>
+        <div style={{ fontSize: 13, fontWeight: 800, color: T.text }}>📥 Kassirdan qabul qilish</div>
+        {d.pending.length === 0 && <div style={{ fontSize: 12, color: T.muted, marginTop: 8 }}>Kutayotgan topshirish yo'q</div>}
+        {d.pending.map((h) => (
+          <div key={h.id} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "8px 0", borderTop: `1px solid ${T.border}`, marginTop: 8 }}>
+            <div style={{ flex: 1, minWidth: 160 }}>
+              <div style={{ fontSize: 14, fontWeight: 800, color: METHODS[h.method].c }}>{METHODS[h.method].icon} {fmtMs(h.amount)} so'm</div>
+              <div style={{ fontSize: 10, color: T.muted }}>{h.byName} · {fmtDay(h.day)} {fmtTime(h.createdAt)}{h.note ? ` · ${h.note}` : ""}</div>
+            </div>
+            <button type="button" disabled={busy} onClick={() => confirm(h)} style={{ border: "none", background: "#16a34a", color: "#fff", borderRadius: 9, padding: "9px 14px", fontSize: 12, fontWeight: 800, cursor: "pointer", fontFamily: "inherit" }}>✅ Qabul qildim</button>
+            <button type="button" disabled={busy} onClick={() => reject(h)} style={{ border: `1px solid ${T.border}`, background: "transparent", color: T.red, borderRadius: 9, padding: "9px 12px", fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}>Rad etish</button>
+          </div>
+        ))}
+      </div>
+
+      <div style={card}>
+        <div style={{ fontSize: 13, fontWeight: 800, color: T.text }}>🏦 Bankka topshirish</div>
+        <div style={{ fontSize: 11, color: T.muted, marginTop: 4 }}>Mavjud: naqd {fmtMs(s.cash)} · terminal {fmtMs(s.terminalOnHand)} so'm</div>
+        <Label>Turi</Label>
+        <Seg value={method} onChange={setMethod} options={["cash", "terminal"].map((m) => ({ k: m, label: `${METHODS[m].icon} ${METHODS[m].label}`, c: METHODS[m].c, grow: true }))} />
+        <div style={{ height: 8 }} />
+        <MoneyInput value={amount} onChange={setAmount} placeholder="0" style={{ ...inpS, height: 44, fontSize: 18, fontWeight: 800, textAlign: "right" }} />
+        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Izoh (ixtiyoriy)" style={{ ...inpS, height: 38, marginTop: 8 }} />
+        <button type="button" disabled={busy} onClick={deposit} style={{ marginTop: 10, width: "100%", height: 44, borderRadius: 11, border: "none", background: "#2563eb", color: "#fff", fontSize: 14, fontWeight: 800, cursor: "pointer", fontFamily: "inherit" }}>🏦 Bankka topshirildi</button>
+      </div>
+
+      <div style={card}>
+        <div style={{ fontSize: 13, fontWeight: 800, color: T.text }}>🕘 Oxirgi harakatlar</div>
+        {log.map((x, i) => <div key={i} style={{ fontSize: 12, color: T.text, padding: "5px 0", borderTop: `1px solid ${T.border}` }}>{x.t}<span style={{ color: T.muted, fontSize: 10 }}> · {x.w || ""} {fmtDay(x.at)} {fmtTime(x.at)}</span></div>)}
+      </div>
+
+      <div style={card}>
+        <div style={{ fontSize: 12, fontWeight: 800, color: T.text }}>⚙️ Boshlang'ich naqd (bir marta)</div>
+        <div style={{ fontSize: 11, color: T.muted, marginTop: 4 }}>Hozir seyfda turgan naqd pul: {fmtMs(s.opening.cash)} so'm{s.opening.since ? ` (${fmtDay(s.opening.since)} dan)` : ""}. Xarajatlar shu kundan boshlab hisoblanadi.</div>
+        <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+          <div style={{ flex: 1 }}><MoneyInput value={open} onChange={setOpen} placeholder="0" style={{ ...inpS, height: 40 }} /></div>
+          <button type="button" disabled={busy || open === ""} onClick={() => window.confirm("Boshlang'ich summani o'zgartirasizmi? Xarajatlar bugundan boshlab hisoblanadi.") && run(() => gaznaAPI.opening(Number(open)))}
+            style={{ border: `1px solid ${T.border}`, background: "transparent", color: T.text, borderRadius: 9, padding: "0 14px", fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}>Saqlash</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ─── The cashier's own app ───────────────────────────────────────────────────
 function CashierApp({ user, onLogout }) {
   const T = useT();
@@ -586,4 +678,4 @@ function CashierApp({ user, onLogout }) {
   );
 }
 
-export { CashierApp, KassaTab };
+export { CashierApp, KassaTab, GaznaTab };

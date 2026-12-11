@@ -6,7 +6,7 @@ import { Finance } from "./Finance.jsx";
 import { SalaryPage } from "./SalaryPage.jsx";
 import { DebtsPage } from "./DebtsPage.jsx";
 import { AllTransactions } from "./AllTransactions.jsx";
-import { KassaTab } from "./Cashier.jsx";
+import { KassaTab, GaznaTab } from "./Cashier.jsx";
 import { extExpAPI } from "./api.js";
 
 // ─── EXTERNAL EXPENSES TAB ────────────────────────────────────────────────────
@@ -770,6 +770,7 @@ function FinanceHub({ leads, setLeads, team, user, txns, setTxns, config, addNot
     { k: "dashboard", l: "📊 Dashboard" },
     { k: "all",       l: "📒 Barcha operatsiyalar" },
     { k: "kassa",     l: "🧾 Kassa" },
+    ...(["admin", "finance_manager"].includes(user?.role) ? [{ k: "gazna", l: "🏛 G'azna" }] : []),
     { k: "clients",   l: "💼 Mijozlar Moliyasi" },
     { k: "kpi",       l: "🏆 KPI To'lovlar" },
     ...(canSalary ? [{ k: "salary", l: "👷 Xodim Xarajatlari" }] : []),
@@ -804,6 +805,7 @@ function FinanceHub({ leads, setLeads, team, user, txns, setTxns, config, addNot
           <AllTransactions txns={txns} extExps={extExps} leads={leads} />
         )}
         {tab === "kassa" && <KassaTab />}
+        {tab === "gazna" && <GaznaTab />}
         {tab === "clients" && (
           <Finance leads={leads} setLeads={setLeads} team={team} user={user}
             txns={txns} setTxns={setTxns} config={config} addNotif={addNotif}
