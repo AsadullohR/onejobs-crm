@@ -207,6 +207,16 @@ const [form,setForm]=useState({
           <div style={{gridColumn:"1/-1"}}><label style={labS}>Sifat izohi</label><input value={form.qualityNote||""} onChange={e=>f("qualityNote",e.target.value)} disabled={!canEdit&&!isNew} style={inpS} placeholder="Sifat haqida qisqacha izoh..."/></div>
           <div style={{gridColumn:"1/-1"}}><label style={labS}>Izoh</label><textarea value={form.comment||""} onChange={e=>f("comment",e.target.value)} disabled={!canEdit&&!isNew} rows={2} style={{...inpS,resize:"vertical"}}/></div>
           <div><label style={labS}>Reklama nomi (Meta/Target)</label><input value={form.reklamaName||""} onChange={e=>f("reklamaName",e.target.value)} disabled={!canEdit&&!isNew} style={inpS} placeholder="Reklama kampaniyasi..."/></div>
+          {!isPartner&&<div style={{gridColumn:"1/-1",borderTop:`1px solid ${T.border}`,paddingTop:9,marginTop:4}}>
+            <div style={{fontSize:9,fontWeight:700,color:T.muted,textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:8}}>🛂 Vazirlik uchun ma'lumotlar</div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+              <div><label style={labS}>Pasport / ID raqami</label><input value={(form.cv||{}).passportNo||""} onChange={e=>cv("passportNo",e.target.value)} disabled={!canEdit&&!isNew} style={inpS}/></div>
+              <div><label style={labS}>JSHSHIR (individual raqam)</label><input inputMode="numeric" value={(form.cv||{}).jshshir||""} onChange={e=>cv("jshshir",e.target.value)} disabled={!canEdit&&!isNew} style={inpS}/></div>
+              <div style={{gridColumn:"1/-1"}}><label style={labS}>Manzil</label><input value={(form.cv||{}).address||""} onChange={e=>cv("address",e.target.value)} disabled={!canEdit&&!isNew} style={inpS}/></div>
+              <div><label style={labS}>Jo'nash sanasi</label><input type="date" value={(form.cv||{}).departureDate||""} onChange={e=>cv("departureDate",e.target.value)} disabled={!canEdit&&!isNew} style={inpS}/></div>
+              <div><label style={labS}>Ish davlati</label><div style={{...inpS,opacity:0.8}}>{form.country||"–"}</div></div>
+            </div>
+          </div>}
           <div style={{gridColumn:"1/-1",borderTop:`1px solid ${T.border}`,paddingTop:9,marginTop:4}}>
             <div style={{fontSize:9,fontWeight:700,color:T.muted,textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:8}}>📅 Muhim sanalar</div>
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
@@ -437,10 +447,10 @@ const [form,setForm]=useState({
             {(form.cv||{}).photoData?<img src={form.cv.photoData} style={{width:"100%",height:"100%",objectFit:"cover"}} alt=""/>:<div style={{display:"flex",flexDirection:"column",alignItems:"center"}}><span style={{color:T.muted}}>{I.up}</span><div style={{fontSize:9,color:T.muted,marginTop:2}}>Rasm</div></div>}
           </div>
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
-            {[["name","Ism"],["surname","Familiya"],["motherName","Onasining ismi"],["fatherName","Otasining ismi"],["birthplace","Tug'ilgan joy"],["birthdate","Tug'ilgan sana"],["nationality","Fuqarolik"],["gender","Jinsi"],["maritalStatus","Oilaviy holat"],["partnerName","Juftining ismi"],["children","Farzandlar soni"],["heightWeight","Bo'y va vazn"],["address","Manzil"],["passportNo","Pasport / ID raqami"],["jshshir","JSHSHIR (individual raqam)"],["departureDate","Jo'nash sanasi"],["motherTongue","Ona tili"],["languages","Bilgan tillar (vergul)"],["education","Ta'lim"],["position","Ishlashi mumkin"],["salary","Istanilgan maosh"],["email","Email"]].map(([k,lb])=>(
+            {[["name","Ism"],["surname","Familiya"],["motherName","Onasining ismi"],["fatherName","Otasining ismi"],["birthplace","Tug'ilgan joy"],["birthdate","Tug'ilgan sana"],["nationality","Fuqarolik"],["gender","Jinsi"],["maritalStatus","Oilaviy holat"],["partnerName","Juftining ismi"],["children","Farzandlar soni"],["heightWeight","Bo'y va vazn"],["address","Manzil"],["motherTongue","Ona tili"],["languages","Bilgan tillar (vergul)"],["education","Ta'lim"],["position","Ishlashi mumkin"],["salary","Istanilgan maosh"],["email","Email"]].map(([k,lb])=>(
               <div key={k} style={["motherName","address","motherTongue","languages","education"].includes(k)?{gridColumn:"1/-1"}:{}}>
                 <label style={labS}>{lb}</label>
-                <input type={k==="departureDate"?"date":"text"} inputMode={k==="jshshir"?"numeric":undefined} value={(form.cv||{})[k]||""} onChange={e=>cv(k,e.target.value)} style={inpS}/>
+                <input value={(form.cv||{})[k]||""} onChange={e=>cv(k,e.target.value)} style={inpS}/>
               </div>
             ))}
             {[["experience1","Ish tajribasi 1"],["experience2","Ish tajribasi 2"],["skills","Ko'nikmalar"],["notes","Qo'shimcha"]].map(([k,lb])=>(
