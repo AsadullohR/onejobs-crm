@@ -90,13 +90,17 @@ function Finance({
     .reduce((s, r) => s + Number(r.amount || 0), 0);
   const sofFoyda = calcSofFoyda(leads, txns, extExps);
   // Lead IDs that have at least one transaction (income or expense)
+  // Tugagan = the money side is finished and the profit is locked. It says
+  // NOTHING about the client's real stage: a client can be Tugagan with the visa
+  // refused or the process paused, so the status is never touched by it.
+  const isTugagan = (l) => !!l.profitConfirmed || DONE.includes(l.status);
   const leadsWithTxn = new Set(txns.filter((t) => t.leadId).map((t) => t.leadId));
   const visLeads = leads
     .filter((l) => {
       // Jarayon: only in-progress clients that have at least 1 transaction
       if (fView === "jarayon")
-        return !DONE.includes(l.status) && !LOST.includes(l.status) && leadsWithTxn.has(l.id);
-      if (fView === "tugatilgan") return DONE.includes(l.status);
+        return !isTugagan(l) && !LOST.includes(l.status) && leadsWithTxn.has(l.id);
+      if (fView === "tugatilgan") return isTugagan(l);
       if (fView === "yoqotilgan") return LOST.includes(l.status);
       return true;
     })
@@ -141,8 +145,8 @@ function Finance({
     // Income already booked straight to Tasdiqlangan is counted on its own, so
     // it must stay out of the locked snapshot or it lands in the total twice.
     const netProfit = confirmSnapshotProfit(cf.txns);
-    if (!window.confirm(`"${lead.name}" uchun Tugagan belgilansinmi?\nTasdiqlangan foyda: ${fmtM(netProfit)} so'm`)) return;
-    const updated = { ...lead, status: "Jo'nab ketdi", sofFoyda: netProfit, profitConfirmed: true };
+    if (!window.confirm(`"${lead.name}" uchun Tugagan belgilansinmi?\nTasdiqlangan foyda: ${fmtM(netProfit)} so'm\n(Mijoz holati o'zgarmaydi)`)) return;
+    const updated = { ...lead, sofFoyda: netProfit, profitConfirmed: true };
     setLeads(prev => prev.map(l => l.id === lead.id ? updated : l));
     try {
       await leadsAPI.save(leadSavePayload(updated));
@@ -153,12 +157,12 @@ function Finance({
   };
 
   const markQaytarish = async (lead) => {
-    if (!window.confirm(`"${lead.name}" ni faol holatga qaytarasizmi?\nTasdiqlangan foyda o'chadi.`)) return;
-    const updated = { ...lead, status: "Shartnoma qildi", sofFoyda: null, profitConfirmed: false };
+    if (!window.confirm(`"${lead.name}" uchun Tugagan bekor qilinsinmi?\nTasdiqlangan foyda o'chadi. (Mijoz holati o'zgarmaydi)`)) return;
+    const updated = { ...lead, sofFoyda: null, profitConfirmed: false };
     setLeads(prev => prev.map(l => l.id === lead.id ? updated : l));
     try {
       await leadsAPI.save(leadSavePayload(updated));
-      addNotif && addNotif(`↩️ ${lead.name} — faol holatga qaytarildi`);
+      addNotif && addNotif(`↩️ ${lead.name} — Tugagan bekor qilindi`);
     } catch(e) {
       addNotif && addNotif(`❌ Saqlashda xato: ${e.message}`, "error");
     }
@@ -215,11 +219,11 @@ function Finance({
     clearBulk();
   };
 
-  // E — mark every selected client Tugagan (Jo'nab ketdi) with its confirmed profit
+  // E — mark every selected client Tugagan (profit confirmed); status is left alone
   const bulkTugagan = async () => {
     const ids = [...bulkSel];
     if (ids.length === 0) return;
-    if (!window.confirm(`${ids.length} ta mijoz "Tugagan" (Jo'nab ketdi) deb belgilansinmi?\nHar biriga tasdiqlangan foyda saqlanadi.`)) return;
+    if (!window.confirm(`${ids.length} ta mijoz "Tugagan" deb belgilansinmi?\nHar biriga tasdiqlangan foyda saqlanadi. Mijozlar holati o'zgarmaydi.`)) return;
     setBulkBusy(true);
     const updates = [];
     let fail = 0;
@@ -227,7 +231,7 @@ function Finance({
       const lead = leads.find((l) => l.id === id);
       if (!lead) continue;
       const cf = lf(id);
-      const updated = { ...lead, status: "Jo'nab ketdi",
+      const updated = { ...lead,
         sofFoyda: confirmSnapshotProfit(cf.txns), profitConfirmed: true };
       try {
         await leadsAPI.save(leadSavePayload(updated));
@@ -362,7 +366,7 @@ function Finance({
         l.name,
         l.dest || l.country || "",
         l.note || "",
-        DONE.includes(l.status) ? "finished" : "progress",
+        isTugagan(l) ? "finished" : "progress",
         l.createdAt || "",
         fi.inc,
         fi.exp,
@@ -1028,7 +1032,7 @@ function Finance({
             <button disabled={bulkBusy} onClick={() => openBulkTxn("expense")}
               style={{ flex: 1, fontSize: 8, fontWeight: 700, padding: "5px 4px", borderRadius: 6, border: "none", background: T.red, color: "#fff", cursor: "pointer", opacity: bulkBusy ? 0.5 : 1 }}>+ Chiqim</button>
             <button disabled={bulkBusy} onClick={bulkTugagan}
-              style={{ flex: 1, fontSize: 8, fontWeight: 700, padding: "5px 4px", borderRadius: 6, border: "none", background: "#166534", color: "#fff", cursor: "pointer", opacity: bulkBusy ? 0.5 : 1 }}>✈️ Tugagan</button>
+              style={{ flex: 1, fontSize: 8, fontWeight: 700, padding: "5px 4px", borderRadius: 6, border: "none", background: "#166534", color: "#fff", cursor: "pointer", opacity: bulkBusy ? 0.5 : 1 }}>✅ Tugagan</button>
           </div>
         )}
         <div style={{ flex: 1, overflowY: "auto" }}>
@@ -1227,9 +1231,9 @@ function Finance({
                     fontWeight: 700,
                   }}
                 >
-                  ✈️ Tugagan
+                  ✅ Tugagan
                 </button>
-                {DONE.includes(cur.status) && (
+                {isTugagan(cur) && (
                   <button
                     onClick={() => markQaytarish(cur)}
                     style={{
