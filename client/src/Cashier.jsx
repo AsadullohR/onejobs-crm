@@ -332,7 +332,7 @@ function ClosingPanel({ day, closing, summary, cfg, onDone }) {
       {closing.status === "approved" ? (
         <>
           <div style={{ borderTop: `1px solid ${T.border}`, margin: "10px 0" }} />
-          {row("Tasdiqladi", `${closing.approved_name || "—"}, ${fmtTime(closing.approved_at)}`)}
+          {row("Tasdiqladi", closing.auto_approved ? `Avtomatik (hisob mos keldi), ${fmtTime(closing.approved_at)}` : `${closing.approved_name || "—"}, ${fmtTime(closing.approved_at)}`)}
           {row("Qayta sanalgan naqd", `${fmtMs(closing.recounted_cash)} so'm`)}
           {row("Farq", <b style={{ color: Number(closing.difference) === 0 ? "#16a34a" : T.red }}>{Number(closing.difference) === 0 ? "yo'q ✓" : `${signed(Number(closing.difference))} so'm`}</b>)}
           {closing.approver_note && row("Izoh", closing.approver_note)}
