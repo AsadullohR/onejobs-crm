@@ -3484,6 +3484,8 @@ async function ensureCashierSchema(db) {
     difference     BIGINT,
     approver_note  TEXT
   )`);
+  // A day is approved by the system (no person) when the count matched and every handover was confirmed.
+  await db.query(`ALTER TABLE cash_closings ADD COLUMN IF NOT EXISTS auto_approved BOOLEAN DEFAULT false`);
   // Money the cashier hands to the G'azna (Moliya manager). It is a transfer,
   // NOT an expense: it never touches transactions, so general income/expense/
   // profit numbers are unaffected. pending -> confirmed by the manager.
@@ -3628,6 +3630,30 @@ async function flagLeadPayment(db, leadId, category, day, receiptUrl, user, sync
   return { category, statusMoved: moves, from: l.status, to: newStatus, flagWasSet: !!l.flag };
 }
 
+// A closed day approves itself when nothing needs a second pair of eyes: the
+// cashier's count equals the system's drawer figure and no handover is still
+// waiting for the manager. Anything else (a difference, a pending or rejected
+// handover) stays "submitted" for a manual approval. Safe to call repeatedly.
+async function autoApproveDay(db, day) {
+  const c = (await db.query(`SELECT status, counted_cash FROM cash_closings WHERE day = $1`, [day])).rows[0];
+  if (!c || c.status !== "submitted" || c.counted_cash == null) return false;
+  const pend = (await db.query(`SELECT COUNT(*)::int AS n FROM cash_handovers WHERE day = $1 AND status = 'pending'`, [day])).rows[0].n;
+  if (pend > 0) return false;
+  const rows = (await db.query(
+    `SELECT t.amount, t.payment_method, t.account FROM transactions t WHERE t.cashier_id IS NOT NULL AND t.date = $1`, [day])).rows;
+  const live = summarizeCash(rows);
+  live.ledger = await cashLedger(db, day);
+  if (Number(c.counted_cash) !== live.ledger.cash.closing) return false;
+  await db.query(
+    `UPDATE transactions SET approval_status = 'approved', approved_at = NOW() WHERE cashier_id IS NOT NULL AND date = $1`, [day]);
+  await db.query(
+    `UPDATE cash_closings SET status = 'approved', approved_at = NOW(), recounted_cash = counted_cash, difference = 0,
+            approver_note = 'Avtomatik tasdiqlandi', auto_approved = true, expected = $2 WHERE day = $1 AND status = 'submitted'`,
+    [day, JSON.stringify(live)]);
+  await payAudit(db, null, "cashier_auto_approve", null, { day, expected: live });
+  return true;
+}
+
 function setupCashier({ app, pool, auth, receiptUpload, syncLead }) {
   // Receipt photo / PDF for a bank or terminal payment. Unlike the generic
   // upload, the file keeps its extension so the browser can display it.
@@ -3723,7 +3749,7 @@ function setupCashier({ app, pool, auth, receiptUpload, syncLead }) {
 
   const closingFor = async (db, day) => (await db.query(
     `SELECT c.day::text AS day, c.status, c.expected, c.counted_cash, c.cashier_note, c.submitted_at, c.approved_at,
-            c.recounted_cash, c.difference, c.approver_note, c.submitted_by, s.name AS submitted_name, a.name AS approved_name
+            c.recounted_cash, c.difference, c.approver_note, c.auto_approved, c.submitted_by, s.name AS submitted_name, a.name AS approved_name
        FROM cash_closings c LEFT JOIN users s ON s.id = c.submitted_by LEFT JOIN users a ON a.id = c.approved_by
       WHERE c.day = $1`, [day])).rows[0] || null;
 
@@ -3769,7 +3795,9 @@ function setupCashier({ app, pool, auth, receiptUpload, syncLead }) {
          VALUES ($1,'submitted',$2,$3,$4,$5)`,
         [day, req.user.id, JSON.stringify(summary), counted, String(b.note || "").slice(0, 500) || null]);
       await payAudit(pool, req.user, "cashier_close", null, { day, expected: summary, countedCash: counted, difference: diff });
-      res.json({ ok: true, day, difference: diff });
+      let autoApproved = false;
+      try { autoApproved = await autoApproveDay(pool, day); } catch (e) { console.error("auto-approve failed:", e.message); }
+      res.json({ ok: true, day, difference: diff, autoApproved });
     } catch (err) { res.status(500).json({ error: err.message }); }
   });
 
@@ -3818,7 +3846,7 @@ function setupCashier({ app, pool, auth, receiptUpload, syncLead }) {
            FROM transactions WHERE cashier_id IS NOT NULL AND date >= $1 AND date <= $2 GROUP BY date, payment_method`, [from, to]);
       const cl = await pool.query(
         `SELECT c.day::text AS day, c.status, c.expected, c.counted_cash, c.cashier_note, c.submitted_at, c.approved_at,
-                c.recounted_cash, c.difference, c.approver_note, s.name AS submitted_name, a.name AS approved_name
+                c.recounted_cash, c.difference, c.approver_note, c.auto_approved, s.name AS submitted_name, a.name AS approved_name
            FROM cash_closings c LEFT JOIN users s ON s.id = c.submitted_by LEFT JOIN users a ON a.id = c.approved_by
           WHERE c.day >= $1 AND c.day <= $2`, [from, to]);
       const days = {};
@@ -3834,7 +3862,7 @@ function setupCashier({ app, pool, auth, receiptUpload, syncLead }) {
         d.recountedCash = c.recounted_cash == null ? null : Number(c.recounted_cash);
         d.difference = c.difference == null ? null : Number(c.difference);
         d.cashierNote = c.cashier_note; d.approverNote = c.approver_note;
-        d.submittedName = c.submitted_name; d.approvedName = c.approved_name;
+        d.submittedName = c.submitted_name; d.approvedName = c.approved_name; d.autoApproved = !!c.auto_approved;
         d.submittedAt = c.submitted_at; d.approvedAt = c.approved_at;
       }
       const list = Object.values(days).sort((x, y) => (x.day < y.day ? 1 : -1));
@@ -3974,7 +4002,7 @@ function setupGazna({ app, pool, auth }) {
   // it, which sends the amount back to the cashier's drawer).
   const decide = (status) => async (req, res) => {
     try {
-      const h = (await pool.query(`SELECT * FROM cash_handovers WHERE id = $1`, [req.params.id])).rows[0];
+      const h = (await pool.query(`SELECT *, day::text AS day_txt FROM cash_handovers WHERE id = $1`, [req.params.id])).rows[0];
       if (!h) return res.status(404).json({ error: "Topilmadi" });
       if (h.status !== "pending") return res.status(409).json({ error: "Bu topshirish allaqachon ko'rib chiqilgan" });
       if (h.created_by === req.user.id) return res.status(403).json({ error: "O'zingiz topshirgan pulni o'zingiz qabul qila olmaysiz" });
@@ -3985,6 +4013,8 @@ function setupGazna({ app, pool, auth }) {
         [status, req.user.id, status === "rejected" ? reason.slice(0, 300) : null, h.id]);
       await payAudit(pool, req.user, status === "confirmed" ? "gazna_confirm" : "gazna_reject", null,
         { id: Number(h.id), method: h.method, amount: Number(h.amount), reason: reason || null });
+      // The last pending handover of an already-closed day may be what was holding its approval.
+      if (status === "confirmed") { try { await autoApproveDay(pool, h.day_txt); } catch (e) { console.error("auto-approve failed:", e.message); } }
       res.json({ ok: true });
     } catch (err) { res.status(500).json({ error: err.message }); }
   };
