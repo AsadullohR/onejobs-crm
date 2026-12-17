@@ -592,7 +592,8 @@ function GaznaTab() {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 8, marginBottom: 14 }}>
         {box("💵 NAQD (G'aznada)", s.cash, METHODS.cash.c, `jami kirim ${fmtMs(s.cashIn)} · xarajat ${fmtMs(s.expenses)}`)}
         {box("💳 TERMINAL (bank oldidagi qarz)", s.terminalDebt, METHODS.terminal.c, `shundan hozir G'aznada: ${fmtMs(s.terminalOnHand)}`)}
-        {s.borrowed > 0 && box("↔ Terminaldan olingan", s.borrowed, "#d97706", "naqd xarajat uchun ishlatilgan, bankka qaytariladi")}
+        {s.borrowedReal > 0 && box("↔ Terminaldan olingan", s.borrowedReal, "#d97706", "xarajat uchun ishlatilgan, bankka qaytariladi")}
+        {s.shortfall > 0 && box("❗ Hisobda tushuntirilmagan kamomad", s.shortfall, T.red, "boshlang'ich naqdni yoki topshirishlarni tekshiring")}
       </div>
       {err && <div style={{ color: T.red, fontSize: 12, fontWeight: 600, marginBottom: 10 }}>⚠️ {err}</div>}
 

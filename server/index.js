@@ -3204,9 +3204,9 @@ async function buildDailyReport() {
   if (odR.rows.length) L.push(`<pre>${tgEsc(odR.rows.slice(0, 8).map((r) => row(r.name, r.n, 28)).join("\n"))}</pre>`);
   try {
     const gz = await gaznaState(pool);
-    if (gz.opening.since && gz.borrowed > 0) {
+    if (gz.opening.since && gz.borrowedReal > 0) {
       L.push("");
-      L.push(`🏛 <b>G'azna: terminaldan olingan ${gaznaSom(gz.borrowed)} so'm</b> (bankka qaytarilishi kerak)`);
+      L.push(`🏛 <b>G'azna: terminaldan olingan ${gaznaSom(gz.borrowedReal)} so'm</b> (bankka qaytarilishi kerak)${gz.shortfall > 0 ? `; hisobda tushuntirilmagan kamomad ${gaznaSom(gz.shortfall)} so'm` : ""}`);
     }
   } catch (e) { /* the report must not fail because of G'azna */ }
   return L.join("\n");
@@ -3982,8 +3982,13 @@ async function gaznaState(db) {
   const borrowedAuto = Math.max(0, -cashRaw);
   const borrowed = borrowedAuto + termSpent;
   const debt = termIn - termBanked;
+  // You cannot have taken more terminal money than is owed: anything above the
+  // debt is a shortfall the records do not explain (opening cash too low, a
+  // handover not entered...). It is shown separately and never warned as "borrowed".
+  const borrowedReal = Math.min(borrowed, Math.max(0, debt));
   return {
     opening, cashIn, termIn, cashBanked, termBanked, expenses, termSpent, borrowedAuto,
+    borrowedReal, shortfall: borrowed - borrowedReal,
     cash: Math.max(0, cashRaw),          // cash physically in the safe
     borrowed,                            // terminal money used for expenses (shortfall + recorded as terminal)
     terminalDebt: debt,                  // owed to the bank
@@ -4090,15 +4095,17 @@ async function checkGaznaBorrow(db, send, today) {
   const save = (v) => db.query(
     `INSERT INTO config (key, value) VALUES ('gaznaBorrowAlert', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [JSON.stringify(v)]);
   if (!st.opening.since) return false;
-  if (st.borrowed <= 0) { if (last.amount > 0) await save({ amount: 0, day: null }); return false; }
-  if (st.borrowed <= last.amount && last.day === today) return false;
+  const amt = st.borrowedReal;
+  if (amt <= 0) { if (last.amount > 0) await save({ amount: 0, day: null }); return false; }
+  if (amt <= last.amount && last.day === today) return false;
   await send(
     `⚠️ <b>G'azna: terminal puli ishlatildi</b>\n` +
     `Xarajat terminal puli hisobidan to'landi (naqd yetmadi yoki xarajat "Terminal" deb kiritildi).\n` +
-    `Terminaldan olingan: <b>${gaznaSom(st.borrowed)}</b> so'm\n` +
+    `Terminaldan olingan: <b>${gaznaSom(amt)}</b> so'm\n` +
     `Bank oldidagi jami qarz: ${gaznaSom(st.terminalDebt)} so'm\n` +
+    (st.shortfall > 0 ? `❗ Hisobda tushuntirilmagan kamomad: ${gaznaSom(st.shortfall)} so'm (boshlang'ich naqd yoki topshirishlarni tekshiring).\n` : "") +
     `Bankka qaytaring: Moliya → G'azna → Bankka topshirish.`);
-  await save({ amount: st.borrowed, day: today });
+  await save({ amount: amt, day: today });
   return true;
 }
 setInterval(async () => {
