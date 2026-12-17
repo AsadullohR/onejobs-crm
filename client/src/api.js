@@ -292,6 +292,13 @@ export const notifAPI = {
   clearRead: () => req("DELETE", "/api/notifications"),
 };
 
+export const batchAPI = {
+  getAll: () => req("GET", "/api/expense-batches"),
+  preview: (amount) => req("GET", `/api/expense-batches/preview?amount=${encodeURIComponent(amount)}`),
+  create: (b) => req("POST", "/api/expense-batches", b),
+  delete: (id) => req("DELETE", `/api/expense-batches/${id}`),
+};
+
 export const extExpAPI = {
   getAll: () => req("GET", "/api/external-expenses"),
   create: (e) => req("POST", "/api/external-expenses", e),

@@ -909,10 +909,14 @@ async function loadGuardedTxn(req, res) {
   if (TXN_BLOCKED_ROLES.includes(req.user.role)) { res.status(403).json({ error: "Ruxsat yo'q" }); return null; }
   const { rows } = await pool.query(
     `SELECT id, lead_id, type, category, description, amount, payment_method, source, date::text AS date,
-            account, reference, approval_status, cashier_id
+            account, reference, approval_status, cashier_id, batch_id
        FROM transactions WHERE id=$1`, [req.params.id]);
   const cur = rows[0];
   if (!cur) { res.status(404).json({ error: "To'lov topilmadi" }); return null; }
+  if (cur.batch_id) {
+    res.status(409).json({ error: "Bu mijozlarga taqsimlangan xarajat. Uni Tashqi chiqim bo'limidan o'chiring." });
+    return null;
+  }
   if (cur.approval_status === "approved") {
     res.status(409).json({ error: "Tasdiqlangan kassa to'lovini o'zgartirib bo'lmaydi. Avval admin kunni qayta ochishi kerak." });
     return null;
@@ -4082,6 +4086,124 @@ function setupGazna({ app, pool, auth }) {
   });
 }
 setupGazna({ app, pool, auth });
+
+// ─── TASHQI CHIQIM SPLIT ACROSS CLIENTS ─────────────────────────────────────
+// Some overhead (rent, salary...) is paid out of profit that cannot be tied to
+// one client. Instead of it only lowering the pooled Balans, it is split equally
+// over every client who has paid BATCH_MIN_PAID or more and is not yet
+// Tasdiqlangan. The split is real per-client expense rows (transactions.batch_id),
+// so each client's balance and the profit locked at Tugagan include their share,
+// and company totals count the money exactly once. The batch row is only the
+// visible parent in the Tashqi list; it is NOT an external_expenses row.
+const BATCH_MIN_PAID = 3000000;
+const BATCH_ROLES = ["admin", "finance_manager", "manager"];
+async function ensureBatchSchema(db) {
+  await db.query(`CREATE TABLE IF NOT EXISTS expense_batches (
+    id             SERIAL PRIMARY KEY,
+    date           DATE NOT NULL,
+    category       TEXT,
+    description    TEXT,
+    amount         BIGINT NOT NULL,
+    payment_method TEXT DEFAULT 'cash',
+    emp_id         INTEGER,
+    emp_name       TEXT,
+    clients        INTEGER NOT NULL,
+    min_paid       BIGINT NOT NULL,
+    created_by     INTEGER,
+    created_at     TIMESTAMPTZ DEFAULT NOW()
+  )`);
+  await db.query(`ALTER TABLE transactions ADD COLUMN IF NOT EXISTS batch_id INTEGER`);
+  await db.query(`CREATE INDEX IF NOT EXISTS idx_txn_batch ON transactions(batch_id) WHERE batch_id IS NOT NULL`);
+}
+// Who gets a share right now, and how many soums each (the first `rem` clients get 1 extra
+// so the shares add up to the amount exactly).
+async function batchSplit(db, amount) {
+  const ids = (await db.query(
+    `SELECT id FROM leads WHERE COALESCE(total_income,0) >= $1 AND COALESCE(profit_confirmed,false) = false ORDER BY id`, [BATCH_MIN_PAID])).rows.map((r) => r.id);
+  const n = ids.length;
+  const base = n ? Math.floor(amount / n) : 0;
+  const rem = n ? amount - base * n : 0;
+  return { ids, n, base, rem, minPaid: BATCH_MIN_PAID };
+}
+function setupExpenseBatches({ app, pool, auth }) {
+  const need = (req, res, next) => (BATCH_ROLES.includes(req.user?.role) ? next() : res.status(403).json({ error: "Ruxsat yo'q" }));
+
+  app.get("/api/expense-batches/preview", auth, need, async (req, res) => {
+    try {
+      const amount = Math.round(Number(req.query.amount));
+      if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ error: "Summani kiriting" });
+      const sp = await batchSplit(pool, amount);
+      res.json({ clients: sp.n, share: sp.base, minPaid: sp.minPaid, tooSmall: sp.n > 0 && sp.base < 1 });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+  });
+
+  app.get("/api/expense-batches", auth, need, async (req, res) => {
+    try {
+      const { rows } = await pool.query(
+        `SELECT b.*, b.date::text AS day, u.name AS by_name FROM expense_batches b LEFT JOIN users u ON u.id = b.created_by
+          ORDER BY b.date DESC, b.id DESC`);
+      res.json(rows.map((b) => ({ id: b.id, date: b.day, category: b.category, description: b.description, amount: Number(b.amount),
+        paymentMethod: b.payment_method, empId: b.emp_id, empName: b.emp_name, clients: b.clients, minPaid: Number(b.min_paid), byName: b.by_name })));
+    } catch (err) { res.status(500).json({ error: err.message }); }
+  });
+
+  app.post("/api/expense-batches", auth, need, async (req, res) => {
+    const cl = await pool.connect();
+    try {
+      const b = req.body || {};
+      const amount = Math.round(Number(b.amount));
+      if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ error: "Summani kiriting" });
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(String(b.date || "")) ? b.date : cashToday();
+      const method = ["cash", "terminal", "bank"].includes(b.paymentMethod) ? b.paymentMethod : "cash";
+      await cl.query("BEGIN");
+      const sp = await batchSplit(cl, amount);
+      if (sp.n === 0) { await cl.query("ROLLBACK"); return res.status(400).json({ error: "Taqsimlash uchun mijoz topilmadi (3 mln+ to'lagan va Tasdiqlanmagan)" }); }
+      if (sp.base < 1) { await cl.query("ROLLBACK"); return res.status(400).json({ error: `Summa juda kichik: ${sp.n} ta mijozga bo'lib bo'lmaydi` }); }
+      const bid = (await cl.query(
+        `INSERT INTO expense_batches (date, category, description, amount, payment_method, emp_id, emp_name, clients, min_paid, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+        [date, String(b.category || "Boshqa").slice(0, 80), String(b.description || "").slice(0, 300) || null, amount, method,
+         b.empId || null, b.empName || null, sp.n, sp.minPaid, req.user.id])).rows[0].id;
+      const shares = sp.ids.map((_, i) => sp.base + (i < sp.rem ? 1 : 0));
+      const desc = `${String(b.description || "").slice(0, 200) || String(b.category || "Xarajat")} (taqsimlangan #${bid}, ${sp.n} mijoz)`;
+      await cl.query(
+        `INSERT INTO transactions (lead_id, date, type, category, description, amount, currency, payment_method, created_by, emp_id, emp_name, source, batch_id)
+         SELECT x.lead, $1::date, 'expense', $2, $3, x.amt, 'UZS', $4, $5, $6, $7, 'balance', $8
+           FROM unnest($9::text[], $10::bigint[]) AS x(lead, amt)`,
+        [date, String(b.category || "Boshqa").slice(0, 80), desc, method, req.user.id, b.empId || null, b.empName || null, bid, sp.ids, shares]);
+      await cl.query("COMMIT");
+      payAudit(pool, req.user, "expense_batch_create", null, { id: bid, amount, clients: sp.n, share: sp.base, remainder: sp.rem, category: b.category });
+      res.json({ ok: true, id: bid, clients: sp.n, share: sp.base, remainder: sp.rem });
+    } catch (err) {
+      try { await cl.query("ROLLBACK"); } catch (e) { /* nothing to roll back */ }
+      res.status(500).json({ error: err.message });
+    } finally { cl.release(); }
+  });
+
+  // Undo a split. Refused once any client in it has been confirmed (Tugagan locks a
+  // snapshot of profit that already includes their share).
+  app.delete("/api/expense-batches/:id", auth, need, async (req, res) => {
+    const cl = await pool.connect();
+    try {
+      const id = Number(req.params.id);
+      const b = (await cl.query(`SELECT * FROM expense_batches WHERE id = $1`, [id])).rows[0];
+      if (!b) return res.status(404).json({ error: "Topilmadi" });
+      const conf = (await cl.query(
+        `SELECT COUNT(*)::int AS n FROM transactions t JOIN leads l ON l.id = t.lead_id WHERE t.batch_id = $1 AND l.profit_confirmed = true`, [id])).rows[0].n;
+      if (conf > 0) return res.status(409).json({ error: `${conf} ta mijoz allaqachon Tasdiqlangan: foydasi qulflangan, taqsimotni o'chirib bo'lmaydi` });
+      await cl.query("BEGIN");
+      await cl.query(`DELETE FROM transactions WHERE batch_id = $1`, [id]);
+      await cl.query(`DELETE FROM expense_batches WHERE id = $1`, [id]);
+      await cl.query("COMMIT");
+      payAudit(pool, req.user, "expense_batch_delete", null, { id, amount: Number(b.amount), clients: b.clients });
+      res.json({ ok: true });
+    } catch (err) {
+      try { await cl.query("ROLLBACK"); } catch (e) { /* nothing to roll back */ }
+      res.status(500).json({ error: err.message });
+    } finally { cl.release(); }
+  });
+}
+setupExpenseBatches({ app, pool, auth });
 // Warns on Telegram when the safe ran short and terminal money was used for a
 // cash expense ("Terminaldan olingan"): that money is a debt to the bank. Sends
 // when the amount first appears, when it grows, and once a day while it stays.
@@ -4262,6 +4384,7 @@ $$ LANGUAGE plpgsql;`);
     await pool.query(`ALTER TABLE transactions ADD COLUMN IF NOT EXISTS emp_name TEXT`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_txn_emp ON transactions(emp_id, date DESC)`);
     try { await ensureCashierSchema(pool); } catch (e) { console.error("   Cashier schema error:", e.message); }
+    try { await ensureBatchSchema(pool); } catch (e) { console.error("   Expense batch schema error:", e.message); }
     await pool.query(`CREATE TABLE IF NOT EXISTS attendance (
       id SERIAL PRIMARY KEY,
       user_id INTEGER NOT NULL,

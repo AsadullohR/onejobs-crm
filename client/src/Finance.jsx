@@ -1392,6 +1392,7 @@ function Finance({
                       <div
                         key={t.id}
                         onClick={() => {
+                          if (t.batchId) { alert("Bu xarajat Tashqi chiqimdan mijozlarga taqsimlangan. O'zgartirish uchun uni Tashqi chiqim bo'limidan o'chiring."); return; }
                           setForm({ ...t, amount: String(t.amount) });
                           setModal("form");
                         }}

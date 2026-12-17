@@ -431,7 +431,7 @@ const deleteLead = useCallback(async (id) => {
           amount:Number(t.amount)||0, date:t.date?.slice(0,10)||"",
           empId:t.emp_id||null, empName:t.emp_name||"", by:t.created_by,
           paymentMethod:t.payment_method||'cash',
-          source:t.source||'balance',
+          source:t.source||'balance', batchId:t.batch_id||null,
           account:t.account||'', reference:t.reference||'', approval:t.approval_status||'', cashierId:t.cashier_id||null,
         })));
         if(extExpsRes?.length) setExtExps(extExpsRes);

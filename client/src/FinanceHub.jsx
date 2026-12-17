@@ -3,6 +3,7 @@ import { useT } from "./theme.js";
 import { DONE, isPayrollTxn, calcTasdiqlangan } from "./constants.js";
 import { uid, fmtMs, fmtD, inp, I, MoneyInput } from "./helpers.jsx";
 import { Finance } from "./Finance.jsx";
+import { batchAPI } from "./api.js";
 import { SalaryPage } from "./SalaryPage.jsx";
 import { DebtsPage } from "./DebtsPage.jsx";
 import { AllTransactions } from "./AllTransactions.jsx";
@@ -21,12 +22,16 @@ function ExternalExpenses({ user, addNotif, items = [], setItems }) {
   // "Boshqa" rather than a specific category (was "Ofis ijara") -- a saved
   // entry with the dropdown untouched should read as uncategorized, not as
   // office rent.
-  const [form, setForm] = useState({ date: new Date().toISOString().slice(0,10), category: "Boshqa", description: "", amount: "", recurring: false, type: "expense", paymentMethod: "cash", source: "balance" });
+  const [form, setForm] = useState({ date: new Date().toISOString().slice(0,10), category: "Boshqa", description: "", amount: "", recurring: false, type: "expense", paymentMethod: "cash", source: "balance", split: true });
+  const [batches, setBatches] = useState([]);
   const [editId, setEditId] = useState(null);
   const [editVal, setEditVal] = useState({});
   const [filterCat, setFilterCat] = useState("all");
   const [filterMonth, setFilterMonth] = useState(new Date().toISOString().slice(0,7));
   const f = (k, v) => setForm(p => ({ ...p, [k]: v }));
+
+  const canSplit = ["admin", "finance_manager", "manager"].includes(user?.role);
+  useEffect(() => { if (canSplit) batchAPI.getAll().then(r => setBatches(r || [])).catch(() => {}); }, [canSplit]);
 
   useEffect(() => {
     extExpAPI.getAll()
@@ -41,14 +46,33 @@ function ExternalExpenses({ user, addNotif, items = [], setItems }) {
   }), [items, filterMonth, filterCat]);
 
   const isInc = i => i.type === "income";
-  const total    = filtered.filter(i => !isInc(i)).reduce((s, i) => s + Number(i.amount), 0);
+  const filteredBatches = useMemo(() => batches.filter(b =>
+    (filterMonth ? b.date?.startsWith(filterMonth) : true) && (filterCat === "all" || b.category === filterCat)), [batches, filterMonth, filterCat]);
+  const batchTotal = filteredBatches.reduce((s, b) => s + Number(b.amount), 0);
+  const total    = filtered.filter(i => !isInc(i)).reduce((s, i) => s + Number(i.amount), 0) + batchTotal;
   const totalInc = filtered.filter(isInc).reduce((s, i) => s + Number(i.amount), 0);
-  const allTotal = items.filter(i => !isInc(i)).reduce((s, i) => s + Number(i.amount), 0);
+  const allTotal = items.filter(i => !isInc(i)).reduce((s, i) => s + Number(i.amount), 0) + batches.reduce((s, b) => s + Number(b.amount), 0);
 
   const add = async () => {
     // Was a silent return — indistinguishable from a broken save.
     if (!form.amount || Number(form.amount) <= 0) {
       alert("Miqdorni kiriting (0 dan katta).");
+      return;
+    }
+    // Balansdan expense with the box ticked: split it equally over clients who paid 3 mln+ and are not Tasdiqlangan.
+    if (canSplit && form.type === "expense" && form.source === "balance" && form.split) {
+      try {
+        const amount = Number(form.amount);
+        const pv = await batchAPI.preview(amount);
+        if (!pv.clients) { alert("Taqsimlash uchun mijoz topilmadi (3 mln+ to'lagan va Tasdiqlanmagan). Belgini olib tashlang."); return; }
+        if (pv.tooSmall) { alert(`Summa juda kichik: ${pv.clients} ta mijozga bo'lib bo'lmaydi.`); return; }
+        if (!confirm(`Bu xarajat ${pv.clients} ta mijozga teng bo'linadi (har biriga ≈ ${fmtMs(pv.share)} so'm).\nMijozlar: ${fmtMs(pv.minPaid)} so'mdan ko'p to'lagan va hali Tasdiqlanmagan.\nDavom etasizmi?`)) return;
+        const r = await batchAPI.create({ ...form, amount });
+        setBatches(await batchAPI.getAll());
+        addNotif(`💸 Xarajat ${r.clients} ta mijozga taqsimlandi: ${form.category}`);
+        setForm(p => ({ ...p, description: "", amount: "", recurring: false }));
+        setTimeout(() => window.location.reload(), 800);   // refresh client balances and transactions
+      } catch (e) { alert(e.message); }
       return;
     }
     try {
@@ -157,6 +181,12 @@ function ExternalExpenses({ user, addNotif, items = [], setItems }) {
                   color: form.paymentMethod === k ? T.accent : T.muted }}>{lb}</button>
             ))}
           </div>
+          {canSplit && form.type === "expense" && form.source === "balance" && (
+            <label title="3 mln+ to'lagan va hali Tasdiqlanmagan barcha mijozlarga teng bo'linadi" style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 11, color: T.accent, cursor: "pointer", fontWeight: 700 }}>
+              <input type="checkbox" checked={!!form.split} onChange={e => f("split", e.target.checked)} />
+              Mijozlarga taqsimlash
+            </label>
+          )}
           <label style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 11, color: T.muted, cursor: "pointer" }}>
             <input type="checkbox" checked={form.recurring} onChange={e => f("recurring", e.target.checked)} />
             Oylik
@@ -167,6 +197,32 @@ function ExternalExpenses({ user, addNotif, items = [], setItems }) {
           </button>
         </div>
       </div>
+
+      {filteredBatches.length > 0 && (
+        <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, overflow: "hidden", marginBottom: 16 }}>
+          <div style={{ fontSize: 10, fontWeight: 800, color: T.muted, padding: "10px 16px", borderBottom: `1px solid ${T.border}` }}>
+            📊 MIJOZLARGA TAQSIMLANGAN XARAJATLAR
+          </div>
+          {filteredBatches.map(b => (
+            <div key={b.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 16px", borderBottom: `1px solid ${T.border}` }}>
+              <span style={{ fontSize: 10, color: T.muted, minWidth: 80 }}>{b.date}</span>
+              <span style={{ fontSize: 8, fontWeight: 800, minWidth: 46, textAlign: "center", color: T.red, background: `${T.red}18`, border: `1px solid ${T.red}44`, borderRadius: 4, padding: "2px 5px" }}>CHIQIM</span>
+              <span style={{ fontSize: 11, fontWeight: 700, color: T.accent, minWidth: 110 }}>{b.category}</span>
+              <span style={{ fontSize: 11, color: T.muted, flex: 1 }}>{b.description || "—"}</span>
+              <span style={{ fontSize: 9, background: `${T.accent}22`, color: T.accent, borderRadius: 10, padding: "1px 7px", fontWeight: 700, whiteSpace: "nowrap" }}>
+                {b.clients} mijoz × ≈{fmtMs(Math.floor(b.amount / Math.max(1, b.clients)))}
+              </span>
+              <span style={{ fontSize: 13, fontWeight: 800, minWidth: 120, textAlign: "right", color: T.red }}>-{fmtMs(b.amount)} so'm</span>
+              <button onClick={async () => {
+                  if (!confirm("Taqsimot o'chirilsinmi? Barcha mijozlardan shu xarajat olib tashlanadi.")) return;
+                  try { await batchAPI.delete(b.id); setBatches(p => p.filter(x => x.id !== b.id)); setTimeout(() => window.location.reload(), 500); }
+                  catch (e) { alert(e.message); }
+                }}
+                style={{ padding: "4px 10px", borderRadius: 6, background: `${T.red}15`, color: T.red, border: `1px solid ${T.red}33`, cursor: "pointer", fontSize: 10 }}>🗑</button>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* List */}
       <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, overflow: "hidden" }}>
