@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useT } from "./theme.js";
 import { uid, fmtMs, inp, I, Av, fmtD, MoneyInput } from "./helpers.jsx";
-import { txnAPI } from "./api.js";
+import { txnAPI, batchAPI } from "./api.js";
 import { isPayrollTxn } from "./constants.js";
 
 // ─── SALARY PAGE ─────────────────────────────────────────────────────────────
@@ -29,7 +29,18 @@ function SalaryPage({team, txns, setTxns, user}) {
   //    reason. "Boshqa" is a catch-all, so a general company expense (rent,
   //    marketing) recorded as "Boshqa" with nobody attached is NOT payroll —
   //    it only counts once someone assigns it to an employee.
-  const allSal=txns.filter(isPayrollTxn);
+  // A salary split over many clients is one payment for payroll: show it as a single row.
+  const allSal=(()=>{
+    const out=[],seen={};
+    for(const t of txns.filter(isPayrollTxn)){
+      if(!t.batchId){out.push(t);continue;}
+      const g=seen[t.batchId];
+      if(g){g.amount+=Number(t.amount||0);continue;}
+      const row={...t,id:"batch-"+t.batchId,_batch:true,leadId:null,amount:Number(t.amount||0)};
+      seen[t.batchId]=row;out.push(row);
+    }
+    return out;
+  })();
   const monthSal=selMonth?allSal.filter(t=>t.date?.startsWith(selMonth)):allSal;
   const thisMonthTotal=monthSal.reduce((s,t)=>s+Number(t.amount||0),0);
   const allTimeTotal=allSal.reduce((s,t)=>s+Number(t.amount||0),0);
@@ -50,6 +61,21 @@ function SalaryPage({team, txns, setTxns, user}) {
       category:r.cat||"Oylik maosh",description:r.desc||r.cat||"Oylik maosh",
       amount:Number(r.amount),date:r.date||selMonth+"-01",createdBy:user.id,
       paymentMethod:r.paymentMethod||"cash", source:r.source||"balance"};
+    // Salary from Balans can be split equally over clients who paid 3 mln+ and are not yet Tasdiqlangan.
+    const canSplit=["admin","finance_manager","manager"].includes(user.role);
+    if(canSplit && payload.source==="balance" && r.split!==false){
+      try {
+        const pv=await batchAPI.preview(payload.amount);
+        if(!pv.clients){alert("Taqsimlash uchun mijoz topilmadi (3 mln+ to'lagan va Tasdiqlanmagan). \"Mijozlarga\" belgisini olib tashlang.");return;}
+        if(pv.tooSmall){alert(`Summa juda kichik: ${pv.clients} ta mijozga bo'lib bo'lmaydi.`);return;}
+        if(!window.confirm(`Bu maosh ${pv.clients} ta mijozga teng bo'linadi (har biriga ≈ ${fmtMs(pv.share)} so'm).\nDavom etasizmi?`))return;
+        await batchAPI.create({amount:payload.amount,category:payload.category,description:payload.description,date:payload.date,
+          paymentMethod:payload.paymentMethod,empId:payload.empId,empName:payload.empName});
+        setNewRow(p=>({...p,[empId]:{}}));
+        setTimeout(()=>window.location.reload(),600);
+      } catch(e){ alert("Saqlashda xatolik: "+e.message); }
+      return;
+    }
     try {
       const saved=await txnAPI.create(payload);
       // Fall back to what we sent: if the API build in front of us is older and
@@ -92,12 +118,20 @@ function SalaryPage({team, txns, setTxns, user}) {
 
   const delTxn=async(txnId)=>{
     if(!window.confirm("O'chirilsinmi?"))return;
+    if(String(txnId).startsWith("batch-")){
+      try { await batchAPI.delete(String(txnId).slice(6)); } catch(e){ alert("Xatolik: "+e.message); return; }
+      window.location.reload(); return;
+    }
     try { await txnAPI.delete(txnId); } catch(e){ alert("Xatolik: "+e.message); return; }
     setTxns(p=>p.filter(t=>t.id!==txnId));
   };
   const delAllMonth=async(empId,empTxns)=>{
     if(!window.confirm("Bu xodimning bu oydagi barcha to'lovlari o'chirilsinmi?"))return;
-    for(const t of empTxns){ try{ await txnAPI.delete(t.id); }catch(e){} }
+    let hadBatch=false;
+    for(const t of empTxns){
+      try{ if(t._batch){ await batchAPI.delete(String(t.id).slice(6)); hadBatch=true; } else await txnAPI.delete(t.id); }catch(e){}
+    }
+    if(hadBatch){ window.location.reload(); return; }
     const ids=empTxns.map(x=>x.id);setTxns(p=>p.filter(t=>!ids.includes(t.id)));
   };
 
@@ -268,8 +302,14 @@ function SalaryPage({team, txns, setTxns, user}) {
             <select value={nr.paymentMethod||"cash"} onChange={e=>setNewRow(p=>({...p,[t.id]:{...nr,paymentMethod:e.target.value}}))}
               style={{...inpS,width:95,padding:"5px 6px",fontSize:10,flexShrink:0}}>
               <option value="cash">💵 Naqd</option>
+              <option value="terminal">💳 Terminal</option>
               <option value="bank">🏦 Bank</option>
             </select>
+            {["admin","finance_manager","manager"].includes(user.role) && (nr.source||"balance")==="balance" && (
+              <label title="3 mln+ to'lagan va Tasdiqlanmagan barcha mijozlarga teng bo'linadi" style={{display:"flex",alignItems:"center",gap:4,fontSize:10,color:T.accent,fontWeight:700,flexShrink:0,cursor:"pointer"}}>
+                <input type="checkbox" checked={nr.split!==false} onChange={e=>setNewRow(p=>({...p,[t.id]:{...nr,split:e.target.checked}}))}/>Mijozlarga
+              </label>
+            )}
             <MoneyInput value={nr.amount||""} onChange={v=>setNewRow(p=>({...p,[t.id]:{...nr,amount:v}}))}
               placeholder="Miqdor"
               style={{...inpS,width:120,padding:"5px 9px",fontSize:11,textAlign:"right",flexShrink:0}}
@@ -291,6 +331,7 @@ function SalaryPage({team, txns, setTxns, user}) {
                   } else {
                     // Edit first item
                     const first=empTxns[0];
+                    if(first._batch){alert("Bu maosh mijozlarga taqsimlangan: uni o'chirib, qaytadan kiriting.");return;}
                     setEditId(first.id);setEditVal({desc:first.desc,amount:first.amount,date:first.date,cat:first.cat});
                   }
                 }}

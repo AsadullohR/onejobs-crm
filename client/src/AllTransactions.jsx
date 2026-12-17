@@ -50,7 +50,7 @@ function AllTransactions({ txns, extExps, leads }) {
         key: "t" + t.id,
         date: t.date || "",
         kind: t.type === "income" ? "income" : "expense",
-        origin: t.leadId ? "client" : isPayrollTxn(t) ? "staff" : "other",
+        origin: t.leadId && !t.batchId ? "client" : isPayrollTxn(t) ? "staff" : "other",
         who: t.leadId ? (leadName.get(t.leadId) || t.leadId) : (t.empName || ""),
         leadId: t.leadId || "",
         cat: t.cat || "",

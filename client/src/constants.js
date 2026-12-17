@@ -123,7 +123,7 @@ const SALARY_CATS_STRICT = SALARY_CATS.filter(c => c !== "Boshqa");
 const isConfirmedSpend = (r) => r.type === "expense" && r.source === "confirmed";
 
 const isPayrollTxn = (t) =>
-  t.type === "expense" && !t.leadId &&
+  t.type === "expense" && (!t.leadId || t.batchId) &&
   ((t.empId || t.empName) ? SALARY_CATS.includes(t.cat) : SALARY_CATS_STRICT.includes(t.cat));
 
 // ─── BACKWARD MOVE DETECTION ─────────────────────────────────────────────────
