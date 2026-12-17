@@ -613,7 +613,7 @@ function GaznaTab() {
 
       <div style={card}>
         <div style={{ fontSize: 13, fontWeight: 800, color: T.text }}>🏦 Bankka topshirish</div>
-        <div style={{ fontSize: 11, color: T.muted, marginTop: 4 }}>Mavjud: naqd {fmtMs(s.cash)} · terminal {fmtMs(s.terminalOnHand)} so'm</div>
+        <div style={{ fontSize: 11, color: T.muted, marginTop: 4 }}>Mavjud: naqd {fmtMs(s.cash)} · terminal {fmtMs(Math.min(s.terminalDebt, s.terminalOnHand + s.cash))} so'm (qarz {fmtMs(s.terminalDebt)})</div>
         <Label>Turi</Label>
         <Seg value={method} onChange={setMethod} options={["cash", "terminal"].map((m) => ({ k: m, label: `${METHODS[m].icon} ${METHODS[m].label}`, c: METHODS[m].c, grow: true }))} />
         <div style={{ height: 8 }} />

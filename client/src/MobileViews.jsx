@@ -302,10 +302,10 @@ export function MobileFinance({ txns: allTxns, setTxns, leads, extExps, user, co
               <div>
                 <label style={labS}>To'lov usuli</label>
                 <div style={{ display: "flex", gap: 6 }}>
-                  {["cash", "bank"].map(m => (
+                  {["cash", "terminal", "bank"].map(m => (
                     <button key={m} onClick={() => setForm(p => ({ ...p, paymentMethod: m }))}
                       style={{ flex: 1, height: 44, borderRadius: 8, border: `1px solid ${form.paymentMethod === m ? T.accent : T.border}`, background: form.paymentMethod === m ? `${T.accent}18` : "transparent", color: form.paymentMethod === m ? T.accent : T.muted, fontWeight: 700, cursor: "pointer", fontSize: 12, fontFamily: "inherit" }}>
-                      {m === "cash" ? "💵 Naqd" : "🏦 Bank"}
+                      {m === "cash" ? "💵 Naqd" : m === "terminal" ? "💳 Terminal" : "🏦 Bank"}
                     </button>
                   ))}
                 </div>

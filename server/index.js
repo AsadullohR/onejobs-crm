@@ -2562,7 +2562,7 @@ app.post("/api/external-expenses", auth, async (req, res) => {
       [date||new Date().toISOString().slice(0,10), category, description||null,
        amount||0, recurring||false, req.user.id,
        req.body.type === 'income' ? 'income' : 'expense',
-       req.body.paymentMethod === 'bank' ? 'bank' : 'cash',
+       ['bank', 'terminal'].includes(req.body.paymentMethod) ? req.body.paymentMethod : 'cash',
        req.body.source === 'confirmed' ? 'confirmed' : 'balance'],
     );
     res.json(rows[0]);
@@ -2577,7 +2577,7 @@ app.put("/api/external-expenses/:id", auth, async (req, res) => {
        WHERE id=$6 RETURNING *`,
       [date, category, description||null, amount||0, recurring||false, req.params.id,
        req.body.type === 'income' ? 'income' : req.body.type === 'expense' ? 'expense' : null,
-       req.body.paymentMethod === 'bank' ? 'bank' : req.body.paymentMethod === 'cash' ? 'cash' : null,
+       ['bank', 'terminal', 'cash'].includes(req.body.paymentMethod) ? req.body.paymentMethod : null,
        req.body.source === 'confirmed' ? 'confirmed' : req.body.source === 'balance' ? 'balance' : null],
     );
     res.json(rows[0]);
@@ -3520,6 +3520,8 @@ async function ensureCashierSchema(db) {
     created_by INTEGER,
     created_at TIMESTAMPTZ DEFAULT NOW()
   )`);
+  // A terminal deposit may be partly paid from cash in the safe (repaying terminal money that was spent).
+  await db.query(`ALTER TABLE gazna_deposits ADD COLUMN IF NOT EXISTS from_cash BIGINT DEFAULT 0`);
   await db.query(`CREATE TABLE IF NOT EXISTS payment_audit (
     id        BIGSERIAL PRIMARY KEY,
     at        TIMESTAMPTZ DEFAULT NOW(),
@@ -3949,6 +3951,9 @@ setupCashier({ app, pool, auth, receiptUpload, syncLead: syncCandidatesFromLead 
 // from the undeposited terminal money: the debt to the bank stays the same, but
 // less of it is physically in the safe. New cash coming in pays the loan back.
 // Nothing is stored for the loan, so it cannot drift.
+// An expense recorded as "terminal" is the same thing on purpose: terminal money
+// spent. It is open (still owed to the bank) until a terminal deposit is paid
+// partly from cash in the safe (gazna_deposits.from_cash).
 const GAZNA_ROLES = ["admin", "finance_manager"];
 async function gaznaState(db) {
   const cfgRow = (await db.query(`SELECT value FROM config WHERE key = 'gaznaOpening'`)).rows[0];
@@ -3957,22 +3962,30 @@ async function gaznaState(db) {
   const since = opening.since || "1970-01-01";
   const ho = (await db.query(
     `SELECT method, COALESCE(SUM(amount),0)::bigint AS s FROM cash_handovers WHERE status = 'confirmed' GROUP BY method`)).rows;
-  const dep = (await db.query(`SELECT method, COALESCE(SUM(amount),0)::bigint AS s FROM gazna_deposits GROUP BY method`)).rows;
+  const dep = (await db.query(`SELECT method, COALESCE(SUM(amount),0)::bigint AS s, COALESCE(SUM(from_cash),0)::bigint AS f FROM gazna_deposits GROUP BY method`)).rows;
   const ext = (await db.query(
     `SELECT COALESCE(SUM(amount),0)::bigint AS s FROM external_expenses WHERE type = 'expense' AND COALESCE(payment_method,'cash') = 'cash' AND date >= $1`, [since])).rows[0];
   const txe = (await db.query(
     `SELECT COALESCE(SUM(amount),0)::bigint AS s FROM transactions WHERE type = 'expense' AND COALESCE(payment_method,'cash') = 'cash' AND cashier_id IS NULL AND date >= $1`, [since])).rows[0];
+  const extT = (await db.query(
+    `SELECT COALESCE(SUM(amount),0)::bigint AS s FROM external_expenses WHERE type = 'expense' AND payment_method = 'terminal' AND date >= $1`, [since])).rows[0];
+  const txeT = (await db.query(
+    `SELECT COALESCE(SUM(amount),0)::bigint AS s FROM transactions WHERE type = 'expense' AND payment_method = 'terminal' AND cashier_id IS NULL AND date >= $1`, [since])).rows[0];
   const g = (rows, m) => Number((rows.find((r) => r.method === m) || {}).s || 0);
+  const gf = (rows, m) => Number((rows.find((r) => r.method === m) || {}).f || 0);
   const cashIn = g(ho, "cash"), termIn = g(ho, "terminal");
-  const cashBanked = g(dep, "cash"), termBanked = g(dep, "terminal");
+  const fromCash = gf(dep, "terminal");                 // terminal repaid out of the safe's cash
+  const cashBanked = g(dep, "cash") + fromCash, termBanked = g(dep, "terminal");
   const expenses = Number(ext.s) + Number(txe.s);
+  const termSpent = Math.max(0, Number(extT.s) + Number(txeT.s) - fromCash); // terminal money spent and not yet repaid
   const cashRaw = opening.cash + cashIn - expenses - cashBanked;
-  const borrowed = Math.max(0, -cashRaw);
+  const borrowedAuto = Math.max(0, -cashRaw);
+  const borrowed = borrowedAuto + termSpent;
   const debt = termIn - termBanked;
   return {
-    opening, cashIn, termIn, cashBanked, termBanked, expenses,
+    opening, cashIn, termIn, cashBanked, termBanked, expenses, termSpent, borrowedAuto,
     cash: Math.max(0, cashRaw),          // cash physically in the safe
-    borrowed,                            // terminal money used for cash expenses
+    borrowed,                            // terminal money used for expenses (shortfall + recorded as terminal)
     terminalDebt: debt,                  // owed to the bank
     terminalOnHand: Math.max(0, debt - borrowed), // terminal money still physically there
   };
@@ -4038,12 +4051,15 @@ function setupGazna({ app, pool, auth }) {
       if (!LEDGER_METHODS.includes(method)) return res.status(400).json({ error: "Naqd yoki terminalni tanlang" });
       if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ error: "Summani to'g'ri kiriting" });
       const st = await gaznaState(pool);
-      const limit = method === "cash" ? st.cash : st.terminalOnHand;
+      // Terminal: up to the whole debt. What the terminal money on hand cannot cover
+      // (money spent as "terminal") is paid from cash in the safe.
+      const limit = method === "cash" ? st.cash : Math.min(st.terminalDebt, st.terminalOnHand + st.cash);
       if (amount > limit) return res.status(400).json({ error: `G'aznada yetarli emas: ${limit} so'm bor` });
+      const fromCash = method === "terminal" ? Math.max(0, amount - st.terminalOnHand) : 0;
       const { rows } = await pool.query(
-        `INSERT INTO gazna_deposits (day, method, amount, note, created_by) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
-        [dayOf(), method, amount, String(b.note || "").slice(0, 300) || null, req.user.id]);
-      await payAudit(pool, req.user, "gazna_deposit", null, { id: Number(rows[0].id), method, amount });
+        `INSERT INTO gazna_deposits (day, method, amount, from_cash, note, created_by) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
+        [dayOf(), method, amount, fromCash, String(b.note || "").slice(0, 300) || null, req.user.id]);
+      await payAudit(pool, req.user, "gazna_deposit", null, { id: Number(rows[0].id), method, amount, fromCash });
       res.json({ ok: true, id: Number(rows[0].id) });
     } catch (err) { res.status(500).json({ error: err.message }); }
   });
@@ -4078,7 +4094,7 @@ async function checkGaznaBorrow(db, send, today) {
   if (st.borrowed <= last.amount && last.day === today) return false;
   await send(
     `⚠️ <b>G'azna: terminal puli ishlatildi</b>\n` +
-    `Naqd yetmadi, xarajat terminal puli hisobidan yopildi.\n` +
+    `Xarajat terminal puli hisobidan to'landi (naqd yetmadi yoki xarajat "Terminal" deb kiritildi).\n` +
     `Terminaldan olingan: <b>${gaznaSom(st.borrowed)}</b> so'm\n` +
     `Bank oldidagi jami qarz: ${gaznaSom(st.terminalDebt)} so'm\n` +
     `Bankka qaytaring: Moliya → G'azna → Bankka topshirish.`);
