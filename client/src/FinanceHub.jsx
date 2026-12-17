@@ -149,7 +149,7 @@ function ExternalExpenses({ user, addNotif, items = [], setItems }) {
             <option value="confirmed">{form.type === "income" ? "💰 Tasdiqlanganga" : "💰 Tasdiqlangandan"}</option>
           </select>
           <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>
-            {[["cash", "💵 Naqd"], ["bank", "🏦 Bank"]].map(([k, lb]) => (
+            {[["cash", "💵 Naqd"], ["terminal", "💳 Terminal"], ["bank", "🏦 Bank"]].map(([k, lb]) => (
               <button key={k} onClick={() => f("paymentMethod", k)}
                 style={{ padding: "5px 10px", borderRadius: 6, fontSize: 10, fontWeight: 700, cursor: "pointer", fontFamily: "inherit",
                   border: `1px solid ${form.paymentMethod === k ? T.accent : T.border}`,
@@ -191,6 +191,7 @@ function ExternalExpenses({ user, addNotif, items = [], setItems }) {
                     onChange={e => setEditVal(p => ({ ...p, paymentMethod: e.target.value }))}
                     title="To'lov usuli" style={{ ...inpS, width: 96, fontSize: 10, flexShrink: 0 }}>
                     <option value="cash">💵 Naqd</option>
+                    <option value="terminal">💳 Terminal</option>
                     <option value="bank">🏦 Bank</option>
                   </select>
                   <select value={editVal.source ?? item.source ?? "balance"}
@@ -218,7 +219,7 @@ function ExternalExpenses({ user, addNotif, items = [], setItems }) {
                         carrying payment_method) rather than silently claiming cash. */}
                     {(() => {
                       const m = item.paymentMethod || item.payment_method;
-                      return m === "bank" ? "🏦 Bank" : m === "cash" ? "💵 Naqd" : "❔ —";
+                      return m === "bank" ? "🏦 Bank" : m === "cash" ? "💵 Naqd" : m === "terminal" ? "💳 Terminal" : "❔ —";
                     })()}
                   </span>
                   {item.source === "confirmed" && (
