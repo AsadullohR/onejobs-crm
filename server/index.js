@@ -3202,6 +3202,13 @@ async function buildDailyReport() {
   L.push("");
   L.push(`⏰ <b>Muddati o'tgan vazifalar: ${odTotal}</b>`);
   if (odR.rows.length) L.push(`<pre>${tgEsc(odR.rows.slice(0, 8).map((r) => row(r.name, r.n, 28)).join("\n"))}</pre>`);
+  try {
+    const gz = await gaznaState(pool);
+    if (gz.opening.since && gz.borrowed > 0) {
+      L.push("");
+      L.push(`🏛 <b>G'azna: terminaldan olingan ${gaznaSom(gz.borrowed)} so'm</b> (bankka qaytarilishi kerak)`);
+    }
+  } catch (e) { /* the report must not fail because of G'azna */ }
   return L.join("\n");
 }
 
@@ -4054,6 +4061,38 @@ function setupGazna({ app, pool, auth }) {
   });
 }
 setupGazna({ app, pool, auth });
+// Warns on Telegram when the safe ran short and terminal money was used for a
+// cash expense ("Terminaldan olingan"): that money is a debt to the bank. Sends
+// when the amount first appears, when it grows, and once a day while it stays.
+// Not before the opening cash is set (the number would be meaningless).
+const gaznaSom = (n) => Number(n).toLocaleString("en-US").replace(/,/g, " ");
+async function checkGaznaBorrow(db, send, today) {
+  const st = await gaznaState(db);
+  const row = (await db.query(`SELECT value FROM config WHERE key = 'gaznaBorrowAlert'`)).rows[0];
+  let last = { amount: 0, day: null };
+  try { const v = row && (typeof row.value === "string" ? JSON.parse(row.value) : row.value); if (v) last = { amount: Number(v.amount) || 0, day: v.day || null }; } catch (e) { /* default */ }
+  const save = (v) => db.query(
+    `INSERT INTO config (key, value) VALUES ('gaznaBorrowAlert', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [JSON.stringify(v)]);
+  if (!st.opening.since) return false;
+  if (st.borrowed <= 0) { if (last.amount > 0) await save({ amount: 0, day: null }); return false; }
+  if (st.borrowed <= last.amount && last.day === today) return false;
+  await send(
+    `⚠️ <b>G'azna: terminal puli ishlatildi</b>\n` +
+    `Naqd yetmadi, xarajat terminal puli hisobidan yopildi.\n` +
+    `Terminaldan olingan: <b>${gaznaSom(st.borrowed)}</b> so'm\n` +
+    `Bank oldidagi jami qarz: ${gaznaSom(st.terminalDebt)} so'm\n` +
+    `Bankka qaytaring: Moliya → G'azna → Bankka topshirish.`);
+  await save({ amount: st.borrowed, day: today });
+  return true;
+}
+setInterval(async () => {
+  if (!process.env.TELEGRAM_BOT_TOKEN) return;
+  try {
+    const day = new Intl.DateTimeFormat("en-CA", { timeZone: APP_TZ }).format(new Date());
+    if (await checkGaznaBorrow(pool, sendTelegram, day)) console.log("⚠️ G'azna borrow alert sent");
+  } catch (err) { console.error("G'azna borrow check error:", err.message); }
+}, 10 * 60 * 1000);
+
 
 // ─── START SERVER ─────────────────────────────────────────────────────────────
 app.listen(PORT, async () => {
