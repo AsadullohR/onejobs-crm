@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useMemo } from "react";
 import { useT } from "./theme.js";
 import { DONE, LOST, isBackwardMove, stagesLost } from "./constants.js";
 import { isOD, inp, I, Pill, Av, fmtD, dateRange } from "./helpers.jsx";
@@ -114,6 +114,10 @@ function Pipeline({
     return { bar: `hsl(${hue},72%,42%)`, bg: `hsla(${hue},72%,50%,0.08)`, hours: days * 24, mez };
   };
 
+  // Cards drawn per column. Drawing all 16k leads at once made the page take
+  // 9+ s to open and every mouse move laggy; filters and counts still use all leads.
+  const CARD_STEP = 60;
+  const [shown, setShown] = useState({});
   const [dragStg, setDragStg] = useState(null);
   const [dragOverStg, setDragOverStg] = useState(null);
   const [dragLeadId, setDragLeadId] = useState(null);
@@ -135,6 +139,23 @@ function Pipeline({
     setNewStageColor("#6366f1");
   };
 
+  // Open tasks per lead, built once. The card loop used to scan every task for
+  // every lead (16k leads x 1.5k tasks) on each render.
+  const openTasksByLead = useMemo(() => {
+    const m = new Map();
+    for (const t of tasks) {
+      if (t.status === "done") continue;
+      const a = m.get(t.leadId);
+      if (a) a.push(t); else m.set(t.leadId, [t]);
+    }
+    return m;
+  }, [tasks]);
+
+  // Filter, sort and group once per change of data or filters, not on every render.
+  const { flt, sorted, grp } = useMemo(() => {
+  const vacLeadIds = fVacancy
+    ? new Set(candidates.filter(c => String(c.vacancyId) === String(fVacancy)).map(c => c.leadId))
+    : null;
   const flt = leads.filter((l) => {
     if (
       search &&
@@ -172,17 +193,10 @@ function Pipeline({
       if (fDateFrom && leadDate < fDateFrom) return false;
       if (fDateTo && leadDate > fDateTo) return false;
     }
-    if (
-      fHasTasks &&
-      !tasks.some((t) => t.leadId === l.id && t.status !== "done")
-    )
-      return false;
+    if (fHasTasks && !openTasksByLead.has(l.id)) return false;
     if (fSource && l.source !== fSource) return false;
     if (fGender && l.gender !== fGender) return false;
-    if (fVacancy) {
-      const vacLeadIds = new Set(candidates.filter(c => String(c.vacancyId) === String(fVacancy)).map(c => c.leadId));
-      if (!vacLeadIds.has(l.id)) return false;
-    }
+    if (vacLeadIds && !vacLeadIds.has(l.id)) return false;
     if (fQuality && l.quality !== fQuality) return false;
     return true;
   });
@@ -197,9 +211,11 @@ function Pipeline({
   });
 
   const grp = {};
-  stages.forEach((s) => {
-    grp[s.key] = sorted.filter((l) => l.status === s.key);
-  });
+  stages.forEach((s) => { grp[s.key] = []; });
+  for (const l of sorted) { if (grp[l.status]) grp[l.status].push(l); }
+  return { flt, sorted, grp };
+  }, [leads, openTasksByLead, candidates, stages, search, fOwner, fCountry, fSector, fPosition, fDate,
+      fDateField, fDateFrom, fDateTo, fHasTasks, fSource, fGender, fVacancy, fQuality, sortBy]);
   const inpS = inp(T);
   const exportPipelineCSV = () => {
     const byId = Object.fromEntries(team.map(u => [String(u.id), u.name]));
@@ -1145,7 +1161,9 @@ function Pipeline({
         }}
       >
         {stages.map((stage) => {
-          const cards = grp[stage.key] || [];
+          const allCards = grp[stage.key] || [];
+          const limit = shown[stage.key] || CARD_STEP;
+          const cards = allCards.length > limit ? allCards.slice(0, limit) : allCards;
           return (
             <div
               key={stage.key}
@@ -1202,7 +1220,7 @@ function Pipeline({
                     flexShrink: 0,
                   }}
                 >
-                  {cards.length}
+                  {allCards.length}
                 </span>
               </div>
               <div
@@ -1217,9 +1235,7 @@ function Pipeline({
                 }}
               >
                 {cards.map((lead) => {
-                  const lt = tasks.filter(
-                    (t) => t.leadId === lead.id && t.status !== "done",
-                  );
+                  const lt = openTasksByLead.get(lead.id) || [];
                   const od = lt.some((t) => isOD(t.due));
                   const owners = [
                     lead.ownerSales,
@@ -1410,7 +1426,19 @@ function Pipeline({
                     </div>
                   );
                 })}
-                {cards.length === 0 && (
+                {allCards.length > cards.length && (
+                  <button
+                    onClick={() => setShown((p) => ({ ...p, [stage.key]: limit + CARD_STEP * 2 }))}
+                    style={{
+                      width: "100%", padding: "6px 0", marginTop: 2, borderRadius: 6, cursor: "pointer",
+                      background: `${stage.c}18`, color: stage.c, border: `1px solid ${stage.c}44`,
+                      fontSize: 10, fontWeight: 700, fontFamily: "inherit",
+                    }}
+                  >
+                    + yana {Math.min(CARD_STEP * 2, allCards.length - cards.length)} ta ({allCards.length - cards.length} qoldi)
+                  </button>
+                )}
+                {allCards.length === 0 && (
                   <div
                     style={{
                       textAlign: "center",
