@@ -106,12 +106,15 @@ export const leadsAPI = {
     // Bound the loop by pages rather than by rows: if a page returns only
     // duplicates, `leads.length` stops growing and a row-based condition would
     // spin forever.
-    const maxPages = Math.ceil(total / limit) + 2;
-    for (let page = 2; leads.length < total && page <= maxPages; page++) {
-      const next = await req("GET", `/api/leads?limit=${limit}&page=${page}`);
-      if (!(next.leads || []).length) break;
-      take(next.leads);
-    }
+    // The remaining pages are independent of each other, so fetch them all at
+    // once instead of one after another (16k leads = 9 pages: ~10 s in a row,
+    // ~2 s together). One extra page covers leads added while we load. Results
+    // are merged in page order so the list order is unchanged.
+    const lastPage = Math.ceil(total / limit) + 1;
+    const pageNos = [];
+    for (let page = 2; page <= lastPage; page++) pageNos.push(page);
+    const rest = await Promise.all(pageNos.map(page => req("GET", `/api/leads?limit=${limit}&page=${page}`)));
+    for (const next of rest) take(next.leads);
     return { ...first, leads, total };
   },
   get: (id) => req("GET", `/api/leads/${id}`),
