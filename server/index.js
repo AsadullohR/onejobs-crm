@@ -868,11 +868,18 @@ app.get("/api/transactions", auth, async (req, res) => {
   }
 });
 
-const TXN_BLOCKED_ROLES = ["partner", "employer", "cashier"];
-const TXN_PENDING_EDIT_ROLES = ["admin", "manager", "finance_manager"];
+// Roles that may look at finance but never add, edit or delete income/expense:
+// the sales-side "manager". Admin and the finance manager keep full write access; the
+// cashier records income only through Kassa (/api/cashier/*), never here.
+const FIN_VIEW_ONLY_ROLES = ["manager"];
+const TXN_BLOCKED_ROLES = ["partner", "employer", "cashier", ...FIN_VIEW_ONLY_ROLES];
+const TXN_PENDING_EDIT_ROLES = ["admin", "finance_manager"];
+const FIN_DENIED_MSG = "Ruxsat yo'q: sizda moliya bo'limida faqat ko'rish huquqi bor";
+const denyFinWrite = (req, res, next) =>
+  TXN_BLOCKED_ROLES.includes(req.user?.role) ? res.status(403).json({ error: FIN_DENIED_MSG }) : next();
 
 app.post("/api/transactions", auth, async (req, res) => {
-  if (TXN_BLOCKED_ROLES.includes(req.user.role)) return res.status(403).json({ error: "Ruxsat yo'q" });
+  if (TXN_BLOCKED_ROLES.includes(req.user.role)) return res.status(403).json({ error: FIN_DENIED_MSG });
   const t = req.body;
   try {
     const { rows } = await pool.query(
@@ -928,7 +935,7 @@ async function loadGuardedTxn(req, res) {
   return cur;
 }
 
-app.put("/api/transactions/:id", auth, async (req, res) => {
+app.put("/api/transactions/:id", auth, denyFinWrite, async (req, res) => {
   const t = req.body;
   try {
     const cur = await loadGuardedTxn(req, res);
@@ -964,7 +971,7 @@ app.put("/api/transactions/:id", auth, async (req, res) => {
   }
 });
 
-app.delete("/api/transactions/:id", auth, async (req, res) => {
+app.delete("/api/transactions/:id", auth, denyFinWrite, async (req, res) => {
   try {
     const cur = await loadGuardedTxn(req, res);
     if (!cur) return;
@@ -2557,7 +2564,7 @@ app.get("/api/external-expenses", auth, async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.post("/api/external-expenses", auth, async (req, res) => {
+app.post("/api/external-expenses", auth, denyFinWrite, async (req, res) => {
   const { date, category, description, amount, recurring } = req.body;
   try {
     const { rows } = await pool.query(
@@ -2573,7 +2580,7 @@ app.post("/api/external-expenses", auth, async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.put("/api/external-expenses/:id", auth, async (req, res) => {
+app.put("/api/external-expenses/:id", auth, denyFinWrite, async (req, res) => {
   const { date, category, description, amount, recurring } = req.body;
   try {
     const { rows } = await pool.query(
@@ -2588,7 +2595,7 @@ app.put("/api/external-expenses/:id", auth, async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.delete("/api/external-expenses/:id", auth, async (req, res) => {
+app.delete("/api/external-expenses/:id", auth, denyFinWrite, async (req, res) => {
   try {
     await pool.query("DELETE FROM external_expenses WHERE id=$1", [req.params.id]);
     res.json({ ok: true });
@@ -4096,7 +4103,7 @@ setupGazna({ app, pool, auth });
 // and company totals count the money exactly once. The batch row is only the
 // visible parent in the Tashqi list; it is NOT an external_expenses row.
 const BATCH_MIN_PAID = 3000000;
-const BATCH_ROLES = ["admin", "finance_manager", "manager"];
+const BATCH_ROLES = ["admin", "finance_manager"];
 async function ensureBatchSchema(db) {
   await db.query(`CREATE TABLE IF NOT EXISTS expense_batches (
     id             SERIAL PRIMARY KEY,

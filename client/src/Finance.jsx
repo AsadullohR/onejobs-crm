@@ -1,6 +1,6 @@
 import { useState, useRef } from "react";
 import { useT } from "./theme.js";
-import { DONE, LOST, isConfirmedSpend, calcTasdiqlangan, calcSofFoyda,
+import { FIN_VIEW_ONLY_ROLES, DONE, LOST, isConfirmedSpend, calcTasdiqlangan, calcSofFoyda,
          confirmSnapshotProfit } from "./constants.js";
 import { txnAPI, leadsAPI, debtsAPI } from "./api.js";
 import {
@@ -244,7 +244,9 @@ function Finance({
     clearBulk();
   };
 
+  const viewOnly = FIN_VIEW_ONLY_ROLES.includes(user?.role);
   const openAdd = (type = "income", leadId = "") => {
+    if (viewOnly) { alert("Sizda moliya bo'limida faqat ko'rish huquqi bor."); return; }
     const incomeCats = config?.txnInc || [
       "Asosiy kirim",
       "XBA",
@@ -324,6 +326,7 @@ function Finance({
   };
 
   const deleteTxn = async (id) => {
+    if (viewOnly) return;
     if (!confirm("O'chirilsinmi?")) return;
     try {
       await txnAPI.delete(id);
@@ -738,6 +741,7 @@ function Finance({
               📥 Import CSV
             </button>
             <button
+              hidden={viewOnly}
               onClick={() => openAdd("income", null)}
               style={{
                 flex: 1,
@@ -754,6 +758,7 @@ function Finance({
               +Kirim
             </button>
             <button
+              hidden={viewOnly}
               onClick={() => openAdd("expense", null)}
               style={{
                 flex: 1,
@@ -1189,6 +1194,7 @@ function Finance({
               </div>
               <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
                 <button
+                  hidden={viewOnly}
                   onClick={() => openAdd("income", cur.id)}
                   style={{
                     padding: "5px 10px",
@@ -1204,6 +1210,7 @@ function Finance({
                   + Kirim
                 </button>
                 <button
+                  hidden={viewOnly}
                   onClick={() => openAdd("expense", cur.id)}
                   style={{
                     padding: "5px 10px",
@@ -1373,6 +1380,7 @@ function Finance({
                         {title} ({items.length})
                       </span>
                       <button
+                        hidden={viewOnly}
                         onClick={() => openAdd(type, cur.id)}
                         style={{
                           padding: "3px 8px",
@@ -1392,6 +1400,7 @@ function Finance({
                       <div
                         key={t.id}
                         onClick={() => {
+                          if (viewOnly) return;
                           if (t.batchId) { alert("Bu xarajat Tashqi chiqimdan mijozlarga taqsimlangan. O'zgartirish uchun uni Tashqi chiqim bo'limidan o'chiring."); return; }
                           setForm({ ...t, amount: String(t.amount) });
                           setModal("form");
@@ -1460,7 +1469,7 @@ function Finance({
                               </span>
                             )}
                           </div>
-                          <button
+                          <button hidden={viewOnly}
                             onClick={(e) => { e.stopPropagation(); deleteTxn(t.id); }}
                             style={{ padding: "3px 7px", borderRadius: 4, background: `${T.red}15`, color: T.red, border: `1px solid ${T.red}33`, cursor: "pointer", fontSize: 10, flexShrink: 0 }}
                           >🗑</button>
@@ -1468,6 +1477,7 @@ function Finance({
                       </div>
                     ))}
                     <button
+                      hidden={viewOnly}
                       onClick={() => openAdd(type, cur.id)}
                       style={{
                         width: "100%",

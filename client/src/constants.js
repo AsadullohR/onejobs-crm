@@ -275,6 +275,9 @@ const confirmSnapshotProfit = (leadTxns = []) => {
   return inc - exp;
 };
 
+// Roles that can see finance but not add / edit / delete income or expense (server enforces too).
+const FIN_VIEW_ONLY_ROLES = ["manager"];
+
 export {
 STAGES, DONE, LOST, gS,
 INIT_LEADS, INIT_TASKS, INIT_TXN,
@@ -283,6 +286,6 @@ RAW_LEADS, FIN_MAP,
 SALARY_CATS, isPayrollTxn, isConfirmedSpend, isConfirmedIncome,
 confirmedLeadProfit, confirmedIncome, confirmedSpend,
 calcTasdiqlangan, calcSofFoyda, confirmSnapshotProfit,
-PROGRESS_STAGES, isBackwardMove, stagesLost,
+PROGRESS_STAGES, isBackwardMove, stagesLost, FIN_VIEW_ONLY_ROLES,
 DOC_TRACKS, trackProgress, lastTrackStep
 };
