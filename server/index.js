@@ -3779,8 +3779,6 @@ function setupCashier({ app, pool, auth, receiptUpload, syncLead }) {
       if (method !== "cash") {
         account = String(b.account || "");
         if (!cfg.accounts.includes(account)) return res.status(400).json({ error: "Hisobni tanlang" });
-        if (!String(b.reference || "").trim() && !b.receiptUrl)
-          return res.status(400).json({ error: "Chek raqamini yozing yoki chek rasmini yuklang" });
       }
       const day = cashToday();
       const closed = await pool.query(`SELECT 1 FROM cash_closings WHERE day = $1`, [day]);
