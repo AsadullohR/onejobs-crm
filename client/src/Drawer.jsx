@@ -370,8 +370,8 @@ const [form,setForm]=useState({
           // Two document groups sharing the same storage: what the candidate
           // provides, and what the employer uploads from their portal
           // (same doc_type keys as the employer portal's Documents panel).
-          const CLIENT_DOCS=[["contract","📄 Mehnat shartnomasi (bizning xizmat bilan, PDF)"],["passport","Pasport"],["cv_file","CV (fayl)"],["photo","Rasm (3x4)"],["id_card","ID karta"],["diploma","Diplom"],["doc1","Qo'shimcha 1"],["doc2","Qo'shimcha 2"],["doc3","Qo'shimcha 3"],["employer_contract","📑 Ish beruvchi bilan ish shartnomasi (PDF)"]];
-          const EMPLOYER_DOCS=[["Mehnat shartnomasi","Mehnat shartnomasi"],["Taklifnoma","Taklifnoma"],["Ish ruxsatnomasi","Ish ruxsatnomasi"],["Med spravka","Med spravka"],["Viza","Viza"],["emp_extra1","Qo'shimcha 1"],["emp_extra2","Qo'shimcha 2"],["emp_extra3","Qo'shimcha 3"]];
+          const CLIENT_DOCS=[["Mehnat shartnomasi","📄 Mehnat shartnomasi (bizning xizmat bilan)"],["passport","Pasport"],["cv_file","CV (fayl)"],["photo","Rasm (3x4)"],["id_card","ID karta"],["diploma","Diplom"],["doc1","Qo'shimcha 1"],["doc2","Qo'shimcha 2"],["doc3","Qo'shimcha 3"]];
+          const EMPLOYER_DOCS=[["Taklifnoma","Taklifnoma"],["Ish ruxsatnomasi","Ish ruxsatnomasi"],["Med spravka","Med spravka"],["Viza","Viza"],["emp_extra1","Qo'shimcha 1"],["emp_extra2","Qo'shimcha 2"],["emp_extra3","Qo'shimcha 3"],["employer_contract","📑 Ish beruvchi bilan ish shartnomasi (PDF)"]];
           // PDF, images and common office files; stored inline, so keep them modest in size.
           const DOC_ACCEPT=".pdf,.jpg,.jpeg,.png,.gif,.webp,.heic,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.txt,.csv,.rtf,.zip,.rar";
           const DOC_MAX_MB=6;
