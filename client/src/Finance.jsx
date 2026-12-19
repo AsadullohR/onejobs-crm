@@ -1,6 +1,6 @@
 import { useState, useRef } from "react";
 import { useT } from "./theme.js";
-import { FIN_VIEW_ONLY_ROLES, DONE, LOST, isConfirmedSpend, calcTasdiqlangan, calcSofFoyda,
+import { FIN_WRITE_ROLES, DONE, LOST, isConfirmedSpend, calcTasdiqlangan, calcSofFoyda,
          confirmSnapshotProfit } from "./constants.js";
 import { txnAPI, leadsAPI, debtsAPI } from "./api.js";
 import {
@@ -244,7 +244,7 @@ function Finance({
     clearBulk();
   };
 
-  const viewOnly = FIN_VIEW_ONLY_ROLES.includes(user?.role);
+  const viewOnly = !FIN_WRITE_ROLES.includes(user?.role);
   const openAdd = (type = "income", leadId = "") => {
     if (viewOnly) { alert("Sizda moliya bo'limida faqat ko'rish huquqi bor."); return; }
     const incomeCats = config?.txnInc || [

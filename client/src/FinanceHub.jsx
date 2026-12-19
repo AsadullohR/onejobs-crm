@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { useT } from "./theme.js";
-import { DONE, isPayrollTxn, calcTasdiqlangan, FIN_VIEW_ONLY_ROLES } from "./constants.js";
+import { DONE, isPayrollTxn, calcTasdiqlangan, FIN_WRITE_ROLES } from "./constants.js";
 import { uid, fmtMs, fmtD, inp, I, MoneyInput } from "./helpers.jsx";
 import { Finance } from "./Finance.jsx";
 import { batchAPI } from "./api.js";
@@ -30,7 +30,7 @@ function ExternalExpenses({ user, addNotif, items = [], setItems }) {
   const [filterMonth, setFilterMonth] = useState(new Date().toISOString().slice(0,7));
   const f = (k, v) => setForm(p => ({ ...p, [k]: v }));
 
-  const viewOnly = FIN_VIEW_ONLY_ROLES.includes(user?.role);
+  const viewOnly = !FIN_WRITE_ROLES.includes(user?.role);
   const canSplit = ["admin", "finance_manager"].includes(user?.role);
   useEffect(() => { if (canSplit) batchAPI.getAll().then(r => setBatches(r || [])).catch(() => {}); }, [canSplit]);
 

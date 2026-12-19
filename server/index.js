@@ -868,11 +868,11 @@ app.get("/api/transactions", auth, async (req, res) => {
   }
 });
 
-// Roles that may look at finance but never add, edit or delete income/expense:
-// the sales-side "manager". Admin and the finance manager keep full write access; the
-// cashier records income only through Kassa (/api/cashier/*), never here.
-const FIN_VIEW_ONLY_ROLES = ["manager"];
-const TXN_BLOCKED_ROLES = ["partner", "employer", "cashier", ...FIN_VIEW_ONLY_ROLES];
+// Only admin and the finance manager may add, edit or delete income/expense.
+// Everyone else (manager, sales, consultant, hujjatchi, partner, employer) is view-only or
+// has no access; the cashier records income only through Kassa (/api/cashier/*).
+const FIN_WRITE_ROLES = ["admin", "finance_manager"];
+const TXN_BLOCKED_ROLES = { includes: (r) => !FIN_WRITE_ROLES.includes(r) };
 const TXN_PENDING_EDIT_ROLES = ["admin", "finance_manager"];
 const FIN_DENIED_MSG = "Ruxsat yo'q: sizda moliya bo'limida faqat ko'rish huquqi bor";
 const denyFinWrite = (req, res, next) =>

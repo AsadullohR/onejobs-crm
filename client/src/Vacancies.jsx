@@ -4,7 +4,7 @@ import { useLang } from "./i18n.jsx";
 import { inp, lab, I, Modal, SearchSelect, Av, fmtMs, MoneyInput } from "./helpers.jsx";
 import { vacanciesAPI, candidatesAPI, leadsAPI, txnAPI } from "./api.js";
 import { CandidateProfile, normCandStatus } from "./EmployerPortal.jsx";
-import { STAGES, isBackwardMove, stagesLost, DOC_TRACKS, trackProgress, lastTrackStep } from "./constants.js";
+import { FIN_WRITE_ROLES, STAGES, isBackwardMove, stagesLost, DOC_TRACKS, trackProgress, lastTrackStep } from "./constants.js";
 import { EXPORT_LANGS, trCol, trTrack, trStep, trStage } from "./exportI18n.js";
 // ─── STATUS CONFIG ────────────────────────────────────────────────────────────
 const V_STATUS = {
@@ -348,7 +348,9 @@ function VacancyDetail({
     date: new Date().toISOString().slice(0, 10),
     paymentMethod: "cash", source: "balance",
   });
+  const canWriteMoney = FIN_WRITE_ROLES.includes(user.role);
   const openFin = (mode, cand = null) => {
+    if (!canWriteMoney) { alert("Sizda moliya bo'limida faqat ko'rish huquqi bor."); return; }
     setFinForm({
       type: "income", amount: "", cat: "Boshqa", desc: "",
       date: new Date().toISOString().slice(0, 10),
@@ -840,7 +842,7 @@ function VacancyDetail({
                         {(t.paymentMethod || "cash") === "bank" ? "BANK" : "NAQD"}
                       </span>
                       {canEdit && (
-                        <button onClick={() => deleteFinTxn(t)} disabled={finDeleteBusy === t.id}
+                        <button hidden={!canWriteMoney} onClick={() => deleteFinTxn(t)} disabled={finDeleteBusy === t.id}
                           style={{ padding: "3px 7px", borderRadius: 4, background: `${T.red}15`, color: T.red,
                             border: `1px solid ${T.red}33`, cursor: finDeleteBusy === t.id ? "wait" : "pointer", fontSize: 10 }}>
                           🗑
@@ -1787,7 +1789,7 @@ function VacancyDetail({
                         cursor: bulkStatus && !bulkBusy ? "pointer" : "not-allowed" }}>
                       {bulkBusy ? "…" : "O'zgartirish"}
                     </button>
-                    <button onClick={() => openFin("bulk")}
+                    <button hidden={!canWriteMoney} onClick={() => openFin("bulk")}
                       style={{ padding: "6px 12px", borderRadius: 7, border: `1px solid #16a34a`,
                         background: "#16a34a18", color: "#16a34a", fontWeight: 700, fontSize: 11,
                         cursor: "pointer", fontFamily: "inherit" }}>
@@ -2083,7 +2085,7 @@ function VacancyDetail({
                                         {c.profitConfirmed && <span title="Tasdiqlangan foyda" style={{ marginLeft: 4 }}>*</span>}
                                       </span>
                                       {canEdit && (
-                                        <button onClick={(e) => { e.stopPropagation(); openFin("one", c); }}
+                                        <button hidden={!canWriteMoney} onClick={(e) => { e.stopPropagation(); openFin("one", c); }}
                                           title="Kirim / chiqim qo'shish"
                                           style={{ border: `1px solid ${T.border}`, background: "transparent",
                                             color: T.muted, borderRadius: 6, cursor: "pointer",
