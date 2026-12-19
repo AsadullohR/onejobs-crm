@@ -156,7 +156,7 @@ export const gaznaAPI = {
   confirm: (id) => req("POST", `/api/gazna/handovers/${id}/confirm`, {}),
   reject: (id, reason) => req("POST", `/api/gazna/handovers/${id}/reject`, { reason }),
   deposit: (body) => req("POST", "/api/gazna/deposits", body),
-  opening: (cash) => req("POST", "/api/gazna/opening", { cash }),
+  opening: (cash, accounts) => req("POST", "/api/gazna/opening", { cash, accounts }),
 };
 
 export const txnAPI = {

@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { useT } from "./theme.js";
 import { DONE, isPayrollTxn, calcTasdiqlangan, FIN_WRITE_ROLES } from "./constants.js";
-import { uid, fmtMs, fmtD, inp, I, MoneyInput } from "./helpers.jsx";
+import { uid, fmtMs, fmtD, inp, I, MoneyInput, AccountPick } from "./helpers.jsx";
 import { Finance } from "./Finance.jsx";
 import { batchAPI } from "./api.js";
 import { SalaryPage } from "./SalaryPage.jsx";
@@ -22,7 +22,7 @@ function ExternalExpenses({ user, addNotif, items = [], setItems }) {
   // "Boshqa" rather than a specific category (was "Ofis ijara") -- a saved
   // entry with the dropdown untouched should read as uncategorized, not as
   // office rent.
-  const [form, setForm] = useState({ date: new Date().toISOString().slice(0,10), category: "Boshqa", description: "", amount: "", recurring: false, type: "expense", paymentMethod: "cash", source: "balance", split: true });
+  const [form, setForm] = useState({ date: new Date().toISOString().slice(0,10), category: "Boshqa", description: "", amount: "", recurring: false, type: "expense", paymentMethod: "cash", account: "", source: "balance", split: true });
   const [batches, setBatches] = useState([]);
   const [editId, setEditId] = useState(null);
   const [editVal, setEditVal] = useState({});
@@ -58,6 +58,10 @@ function ExternalExpenses({ user, addNotif, items = [], setItems }) {
     // Was a silent return — indistinguishable from a broken save.
     if (!form.amount || Number(form.amount) <= 0) {
       alert("Miqdorni kiriting (0 dan katta).");
+      return;
+    }
+    if ((form.paymentMethod === "bank" || form.paymentMethod === "terminal") && !form.account) {
+      alert("Bank hisobini tanlang (oneconsulting / onejobs).");
       return;
     }
     // Balansdan expense with the box ticked: split it equally over clients who paid 3 mln+ and are not Tasdiqlangan.
@@ -99,6 +103,7 @@ function ExternalExpenses({ user, addNotif, items = [], setItems }) {
         ...cur, ...editVal,
         amount: Number(editVal.amount ?? cur.amount) || 0,
         paymentMethod: editVal.paymentMethod ?? cur.paymentMethod ?? cur.payment_method ?? "cash",
+        account: editVal.account ?? cur.account ?? "",
         source: editVal.source ?? cur.source ?? "balance",
         type: editVal.type ?? cur.type ?? "expense",
       });
@@ -182,6 +187,7 @@ function ExternalExpenses({ user, addNotif, items = [], setItems }) {
                   color: form.paymentMethod === k ? T.accent : T.muted }}>{lb}</button>
             ))}
           </div>
+          <AccountPick method={form.paymentMethod} value={form.account} onChange={v => f("account", v)} T={T} compact />
           {canSplit && form.type === "expense" && form.source === "balance" && (
             <label title="3 mln+ to'lagan va hali Tasdiqlanmagan barcha mijozlarga teng bo'linadi" style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 11, color: T.accent, cursor: "pointer", fontWeight: 700 }}>
               <input type="checkbox" checked={!!form.split} onChange={e => f("split", e.target.checked)} />
@@ -251,6 +257,7 @@ function ExternalExpenses({ user, addNotif, items = [], setItems }) {
                     <option value="terminal">💳 Terminal</option>
                     <option value="bank">🏦 Bank</option>
                   </select>
+                  <AccountPick method={editVal.paymentMethod ?? item.paymentMethod ?? item.payment_method ?? "cash"} value={editVal.account ?? item.account ?? ""} onChange={v => setEditVal(p => ({ ...p, account: v }))} T={T} compact />
                   <select value={editVal.source ?? item.source ?? "balance"}
                     onChange={e => setEditVal(p => ({ ...p, source: e.target.value }))}
                     title="Qaysi hisob" style={{ ...inpS, width: 112, fontSize: 10, flexShrink: 0 }}>

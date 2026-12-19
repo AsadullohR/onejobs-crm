@@ -205,4 +205,21 @@ function SearchSelect({items,value,onChange,placeholder}) {
 function inp(T) { return {width:"100%",padding:"8px 10px",borderRadius:7,border:`1px solid ${T.border}`,background:T.inp,color:T.text,fontSize:12,outline:"none",boxSizing:"border-box"}; }
 function lab(T) { return {fontSize:10,fontWeight:600,color:T.muted,display:"block",marginBottom:3,textTransform:"uppercase",letterSpacing:"0.05em"}; }
 
-export { uid, fmtM, fmtMs, fmtD, isOD, isSoon, dateRange, inp, lab, gS, I, Pill, Av, Modal, SearchSelect, MoneyInput, groupDigits, digitsOnly };
+// Bank accounts every bank / terminal entry must name (the server validates the same list).
+const BANK_ACCOUNTS = ["oneconsulting", "onejobs"];
+function AccountPick({ method, value, onChange, T, compact }) {
+  if (method !== "bank" && method !== "terminal") return null;
+  return (
+    <div style={{ display: "flex", gap: 4, alignItems: "center", flexWrap: "wrap", marginTop: compact ? 0 : 6, flexShrink: 0 }}>
+      <span style={{ fontSize: 10, fontWeight: 700, color: value ? T.muted : T.red }}>Bank hisobi *</span>
+      {BANK_ACCOUNTS.map((a) => (
+        <button type="button" key={a} onClick={() => onChange(a)}
+          style={{ padding: compact ? "4px 8px" : "7px 12px", borderRadius: 6, fontSize: compact ? 10 : 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit",
+            border: `1px solid ${value === a ? T.accent : T.border}`, background: value === a ? `${T.accent}18` : "transparent",
+            color: value === a ? T.accent : T.muted }}>{a}</button>
+      ))}
+    </div>
+  );
+}
+
+export { BANK_ACCOUNTS, AccountPick, uid, fmtM, fmtMs, fmtD, isOD, isSoon, dateRange, inp, lab, gS, I, Pill, Av, Modal, SearchSelect, MoneyInput, groupDigits, digitsOnly };

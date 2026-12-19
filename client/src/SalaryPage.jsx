@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useT } from "./theme.js";
-import { uid, fmtMs, inp, I, Av, fmtD, MoneyInput } from "./helpers.jsx";
+import { uid, fmtMs, inp, I, Av, fmtD, MoneyInput, AccountPick } from "./helpers.jsx";
 import { txnAPI, batchAPI } from "./api.js";
 import { isPayrollTxn } from "./constants.js";
 
@@ -56,11 +56,12 @@ function SalaryPage({team, txns, setTxns, user}) {
   const addTxn=async(empId)=>{
     const r=newRow[empId]||{};
     if(!r.amount||Number(r.amount)<=0){alert("Miqdorni kiriting (0 dan katta).");return;}
+    if((r.paymentMethod==="bank"||r.paymentMethod==="terminal")&&!r.account){alert("Bank hisobini tanlang (oneconsulting / onejobs).");return;}
     const emp=team.find(t=>t.id===empId);
     const payload={leadId:null,empId,empName:emp?.name||"",type:"expense",
       category:r.cat||"Oylik maosh",description:r.desc||r.cat||"Oylik maosh",
       amount:Number(r.amount),date:r.date||selMonth+"-01",createdBy:user.id,
-      paymentMethod:r.paymentMethod||"cash", source:r.source||"balance"};
+      paymentMethod:r.paymentMethod||"cash", account:r.paymentMethod==="bank"||r.paymentMethod==="terminal"?r.account:"", source:r.source||"balance"};
     // Salary from Balans can be split equally over clients who paid 3 mln+ and are not yet Tasdiqlangan.
     const canSplit=["admin","finance_manager","manager"].includes(user.role);
     if(canSplit && payload.source==="balance" && r.split!==false){
@@ -70,7 +71,7 @@ function SalaryPage({team, txns, setTxns, user}) {
         if(pv.tooSmall){alert(`Summa juda kichik: ${pv.clients} ta mijozga bo'lib bo'lmaydi.`);return;}
         if(!window.confirm(`Bu maosh ${pv.clients} ta mijozga teng bo'linadi (har biriga ≈ ${fmtMs(pv.share)} so'm).\nDavom etasizmi?`))return;
         await batchAPI.create({amount:payload.amount,category:payload.category,description:payload.description,date:payload.date,
-          paymentMethod:payload.paymentMethod,empId:payload.empId,empName:payload.empName});
+          paymentMethod:payload.paymentMethod,account:payload.account,empId:payload.empId,empName:payload.empName});
         setNewRow(p=>({...p,[empId]:{}}));
         setTimeout(()=>window.location.reload(),600);
       } catch(e){ alert("Saqlashda xatolik: "+e.message); }
@@ -305,6 +306,7 @@ function SalaryPage({team, txns, setTxns, user}) {
               <option value="terminal">💳 Terminal</option>
               <option value="bank">🏦 Bank</option>
             </select>
+            <AccountPick method={nr.paymentMethod||"cash"} value={nr.account||""} onChange={v=>setNewRow(p=>({...p,[t.id]:{...nr,account:v}}))} T={T} compact />
             {["admin","finance_manager","manager"].includes(user.role) && (nr.source||"balance")==="balance" && (
               <label title="3 mln+ to'lagan va Tasdiqlanmagan barcha mijozlarga teng bo'linadi" style={{display:"flex",alignItems:"center",gap:4,fontSize:10,color:T.accent,fontWeight:700,flexShrink:0,cursor:"pointer"}}>
                 <input type="checkbox" checked={nr.split!==false} onChange={e=>setNewRow(p=>({...p,[t.id]:{...nr,split:e.target.checked}}))}/>Mijozlarga
