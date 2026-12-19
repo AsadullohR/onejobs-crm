@@ -5,3 +5,7 @@ client/.env
 dist
 build
 .gstack/
+
+# personal data for the one-time ministry import: never commit
+crm_import_from_drive.csv
+*.import.csv
