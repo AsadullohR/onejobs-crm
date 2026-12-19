@@ -222,4 +222,18 @@ function AccountPick({ method, value, onChange, T, compact }) {
   );
 }
 
-export { BANK_ACCOUNTS, AccountPick, uid, fmtM, fmtMs, fmtD, isOD, isSoon, dateRange, inp, lab, gS, I, Pill, Av, Modal, SearchSelect, MoneyInput, groupDigits, digitsOnly };
+// A payment's check (photo or PDF) as a small clickable thumbnail that opens the full file in a new tab.
+const receiptHref = (u) => (!u ? "" : /^https?:/.test(u) ? u : `${import.meta.env.VITE_API_URL || ""}${u}`);
+function ReceiptThumb({ url, size = 34 }) {
+  if (!url) return null;
+  const href = receiptHref(url);
+  const isImg = /\.(jpe?g|png|gif|webp)(\?|$)/i.test(url);
+  return (
+    <a href={href} target="_blank" rel="noreferrer" title="Chekni ochish" onClick={(e) => e.stopPropagation()}
+      style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: size, height: size, borderRadius: 6, overflow: "hidden",
+        border: "1px solid #94a3b855", background: "#94a3b822", textDecoration: "none", fontSize: 10, fontWeight: 800, color: "#64748b", flexShrink: 0 }}>
+      {isImg ? <img src={href} alt="Chek" loading="lazy" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : "📄 PDF"}
+    </a>
+  );
+}
+export { receiptHref, ReceiptThumb, BANK_ACCOUNTS, AccountPick, uid, fmtM, fmtMs, fmtD, isOD, isSoon, dateRange, inp, lab, gS, I, Pill, Av, Modal, SearchSelect, MoneyInput, groupDigits, digitsOnly };
