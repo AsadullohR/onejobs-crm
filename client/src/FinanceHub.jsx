@@ -76,7 +76,7 @@ function ExternalExpenses({ user, addNotif, items = [], setItems }) {
         setBatches(await batchAPI.getAll());
         addNotif(`💸 Xarajat ${r.clients} ta mijozga taqsimlandi: ${form.category}`);
         setForm(p => ({ ...p, description: "", amount: "", recurring: false }));
-        setTimeout(() => window.location.reload(), 800);   // refresh client balances and transactions
+        setTimeout(() => (window._crmRefresh ? window._crmRefresh() : window.location.reload()), 800);   // refresh client balances and transactions
       } catch (e) { alert(e.message); }
       return;
     }
@@ -222,7 +222,7 @@ function ExternalExpenses({ user, addNotif, items = [], setItems }) {
               <span style={{ fontSize: 13, fontWeight: 800, minWidth: 120, textAlign: "right", color: T.red }}>-{fmtMs(b.amount)} so'm</span>
               <button hidden={viewOnly} onClick={async () => {
                   if (!confirm("Taqsimot o'chirilsinmi? Barcha mijozlardan shu xarajat olib tashlanadi.")) return;
-                  try { await batchAPI.delete(b.id); setBatches(p => p.filter(x => x.id !== b.id)); setTimeout(() => window.location.reload(), 500); }
+                  try { await batchAPI.delete(b.id); setBatches(p => p.filter(x => x.id !== b.id)); setTimeout(() => (window._crmRefresh ? window._crmRefresh() : window.location.reload()), 500); }
                   catch (e) { alert(e.message); }
                 }}
                 style={{ padding: "4px 10px", borderRadius: 6, background: `${T.red}15`, color: T.red, border: `1px solid ${T.red}33`, cursor: "pointer", fontSize: 10 }}>🗑</button>

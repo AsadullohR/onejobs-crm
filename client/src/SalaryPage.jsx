@@ -73,7 +73,7 @@ function SalaryPage({team, txns, setTxns, user}) {
         await batchAPI.create({amount:payload.amount,category:payload.category,description:payload.description,date:payload.date,
           paymentMethod:payload.paymentMethod,account:payload.account,empId:payload.empId,empName:payload.empName});
         setNewRow(p=>({...p,[empId]:{}}));
-        setTimeout(()=>window.location.reload(),600);
+        setTimeout(()=>(window._crmRefresh ? window._crmRefresh() : window.location.reload()),600);
       } catch(e){ alert("Saqlashda xatolik: "+e.message); }
       return;
     }
@@ -121,7 +121,7 @@ function SalaryPage({team, txns, setTxns, user}) {
     if(!window.confirm("O'chirilsinmi?"))return;
     if(String(txnId).startsWith("batch-")){
       try { await batchAPI.delete(String(txnId).slice(6)); } catch(e){ alert("Xatolik: "+e.message); return; }
-      window.location.reload(); return;
+      (window._crmRefresh ? window._crmRefresh() : window.location.reload()); return;
     }
     try { await txnAPI.delete(txnId); } catch(e){ alert("Xatolik: "+e.message); return; }
     setTxns(p=>p.filter(t=>t.id!==txnId));
@@ -132,7 +132,7 @@ function SalaryPage({team, txns, setTxns, user}) {
     for(const t of empTxns){
       try{ if(t._batch){ await batchAPI.delete(String(t.id).slice(6)); hadBatch=true; } else await txnAPI.delete(t.id); }catch(e){}
     }
-    if(hadBatch){ window.location.reload(); return; }
+    if(hadBatch){ (window._crmRefresh ? window._crmRefresh() : window.location.reload()); return; }
     const ids=empTxns.map(x=>x.id);setTxns(p=>p.filter(t=>!ids.includes(t.id)));
   };
 
