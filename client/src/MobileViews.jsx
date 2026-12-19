@@ -1,7 +1,7 @@
 import { useState, useMemo, useRef, useEffect } from "react";
 import { useT } from "./theme.js";
 import { STAGES, DONE, LOST, gS } from "./constants.js";
-import { uid, fmtMs, fmtD, isOD, isSoon, inp, lab, I, Av, MoneyInput } from "./helpers.jsx";
+import { uid, fmtMs, fmtD, isOD, isSoon, inp, lab, I, Av, MoneyInput, AccountPick } from "./helpers.jsx";
 import { txnAPI, tasksAPI } from "./api.js";
 import { AllTransactions } from "./AllTransactions.jsx";
 
@@ -141,12 +141,14 @@ export function MobileFinance({ txns: allTxns, setTxns, leads, extExps, user, co
       desc: "",
       amount: "",
       paymentMethod: "cash",
+      account: "",
     });
     setModal("form");
   };
 
   const save = async () => {
     if (!form.amount || Number(form.amount) <= 0) return;
+    if ((form.paymentMethod === "bank" || form.paymentMethod === "terminal") && !form.account) { alert("Bank hisobini tanlang (oneconsulting / onejobs)."); return; }
     const payload = {
       leadId: form.leadId || null,
       date: form.date || new Date().toISOString().slice(0, 10),
@@ -155,6 +157,7 @@ export function MobileFinance({ txns: allTxns, setTxns, leads, extExps, user, co
       description: form.desc || "",
       amount: Number(form.amount),
       paymentMethod: form.paymentMethod || "cash",
+      account: form.paymentMethod === "cash" ? "" : (form.account || ""),
     };
     try {
       const saved = await txnAPI.create(payload);
@@ -309,6 +312,7 @@ export function MobileFinance({ txns: allTxns, setTxns, leads, extExps, user, co
                     </button>
                   ))}
                 </div>
+                <AccountPick method={form.paymentMethod} value={form.account} onChange={v => setForm(p => ({ ...p, account: v }))} T={T} />
               </div>
               <div>
                 <label style={labS}>Mijoz</label>

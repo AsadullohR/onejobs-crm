@@ -577,6 +577,7 @@ function GaznaTab() {
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [open, setOpen] = useState("");
+  const [openAcc, setOpenAcc] = useState({});
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => gaznaAPI.get().then((x) => { setD(x); setErr(""); }).catch((e) => setErr(e.message)), []);
   useEffect(() => { load(); }, [load]);
@@ -612,6 +613,8 @@ function GaznaTab() {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 8, marginBottom: 14 }}>
         {box("💵 NAQD (G'aznada)", s.cash, METHODS.cash.c, `jami kirim ${fmtMs(s.cashIn)} · xarajat ${fmtMs(s.expenses)}`)}
         {box("💳 TERMINAL (bank oldidagi qarz)", s.terminalDebt, METHODS.terminal.c, `shundan hozir G'aznada: ${fmtMs(s.terminalOnHand)}`)}
+        {Object.entries(s.accountBalances || {}).map(([a, v]) => box(`🏦 ${a} (bank hisobi)`, v.balance, v.balance < 0 ? T.red : "#2563eb",
+          `boshida ${fmtMs(v.opening)} · bank kirim +${fmtMs(v.bankIn)} · bank chiqim −${fmtMs(v.bankOut)}${v.terminalPaidIn ? ` · terminaldan +${fmtMs(v.terminalPaidIn)}` : ""}${v.terminalSpent ? ` · terminal xarajat ${fmtMs(v.terminalSpent)}` : ""}`))}
         {Object.entries(s.debtByAccount || {}).filter(([, v]) => v !== 0).map(([a, v]) => box(`🏦 ${a} oldidagi qarz`, v, METHODS.terminal.c, "bankka topshirilishi kerak"))}
         {s.borrowedReal > 0 && box("↔ Terminaldan olingan", s.borrowedReal, "#d97706", "xarajat uchun ishlatilgan, bankka qaytariladi")}
         {s.shortfall > 0 && box("❗ Hisobda tushuntirilmagan kamomad", s.shortfall, T.red, "boshlang'ich naqdni yoki topshirishlarni tekshiring")}
@@ -650,11 +653,18 @@ function GaznaTab() {
       </div>
 
       <div style={card}>
-        <div style={{ fontSize: 12, fontWeight: 800, color: T.text }}>⚙️ Boshlang'ich naqd (bir marta)</div>
-        <div style={{ fontSize: 11, color: T.muted, marginTop: 4 }}>Hozir seyfda turgan naqd pul: {fmtMs(s.opening.cash)} so'm{s.opening.since ? ` (${fmtDay(s.opening.since)} dan)` : ""}. Xarajatlar shu kundan boshlab hisoblanadi.</div>
+        <div style={{ fontSize: 12, fontWeight: 800, color: T.text }}>⚙️ Boshlang'ich qoldiqlar (bir marta)</div>
+        <div style={{ fontSize: 11, color: T.muted, marginTop: 4 }}>Seyfdagi naqd: {fmtMs(s.opening.cash)} so'm{s.opening.since ? ` (${fmtDay(s.opening.since)} dan)` : ""}. Har bir bank hisobidagi bugungi qoldiqni (bank ko'rsatgan summa) yozing: hisob qoldig'i shu kundan boshlab hisoblanadi.</div>
+        <Label>💵 Seyfdagi naqd</Label>
+        <MoneyInput value={open} onChange={setOpen} placeholder={String(s.opening.cash || 0)} style={{ ...inpS, height: 40 }} />
+        {(d.accounts || []).map((a) => (
+          <div key={a}>
+            <Label>🏦 {a} — bankdagi qoldiq</Label>
+            <MoneyInput value={openAcc[a] ?? ""} onChange={(v) => setOpenAcc((p) => ({ ...p, [a]: v }))} placeholder={String((s.opening.accounts || {})[a] || 0)} style={{ ...inpS, height: 40 }} />
+          </div>
+        ))}
         <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-          <div style={{ flex: 1 }}><MoneyInput value={open} onChange={setOpen} placeholder="0" style={{ ...inpS, height: 40 }} /></div>
-          <button type="button" disabled={busy || open === ""} onClick={() => window.confirm("Boshlang'ich summani o'zgartirasizmi? Xarajatlar bugundan boshlab hisoblanadi.") && run(() => gaznaAPI.opening(Number(open)))}
+          <button type="button" disabled={busy} onClick={() => window.confirm("Boshlang'ich qoldiqlarni o'zgartirasizmi? Xarajatlar va bank qoldig'i bugundan boshlab hisoblanadi. Bo'sh qoldirilgan maydon 0 bo'ladi.") && run(() => gaznaAPI.opening(Number(open || 0), Object.fromEntries((d.accounts || []).map((a) => [a, Number(openAcc[a] || 0)]))))}
             style={{ border: `1px solid ${T.border}`, background: "transparent", color: T.text, borderRadius: 9, padding: "0 14px", fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}>Saqlash</button>
         </div>
       </div>

@@ -1,5 +1,6 @@
 import { useState, useRef } from "react";
 import { useT } from "./theme.js";
+import { AccountPick } from "./helpers.jsx";
 import { FIN_WRITE_ROLES, DONE, LOST, isConfirmedSpend, calcTasdiqlangan, calcSofFoyda,
          confirmSnapshotProfit } from "./constants.js";
 import { txnAPI, leadsAPI, debtsAPI } from "./api.js";
@@ -279,6 +280,7 @@ function Finance({
       amount: "",
       receipt: null,
       paymentMethod: 'cash',
+      account: '',
       source: 'balance',
     });
 
@@ -289,6 +291,10 @@ function Finance({
       alert("Summani kiriting (0 dan katta).");
       return;
     }
+    if ((form.paymentMethod === "bank" || form.paymentMethod === "terminal") && !form.account && !txns.some((t) => t.id === form.id)) {
+      alert("Bank hisobini tanlang (oneconsulting / onejobs).");
+      return;
+    }
     const payload = {
       leadId: form.leadId || null,
       date: form.date || new Date().toISOString().slice(0, 10),
@@ -297,6 +303,7 @@ function Finance({
       description: form.desc || "",
       amount: Number(form.amount),
       paymentMethod: form.paymentMethod || 'cash',
+      account: form.paymentMethod === 'cash' ? '' : (form.account || ''),
       // Both directions carry the choice: an expense picks which pot it leaves,
       // an income picks which pot it enters. This used to force income to
       // 'balance', which silently discarded the user's "Tasdiqlanganga" pick.
@@ -1933,6 +1940,7 @@ function Finance({
                     </button>
                   ))}
                 </div>
+                <AccountPick method={form.paymentMethod} value={form.account} onChange={v=>setForm(p=>({...p,account:v}))} T={T} />
               </div>
               {/* Both directions carry the same axis: an expense chooses which
                   pot it leaves, an income chooses which pot it enters. */}

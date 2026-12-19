@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from "react";
 import { useT } from "./theme.js";
 import { useLang } from "./i18n.jsx";
-import { inp, lab, I, Modal, SearchSelect, Av, fmtMs, MoneyInput } from "./helpers.jsx";
+import { inp, lab, I, Modal, SearchSelect, Av, fmtMs, MoneyInput, AccountPick } from "./helpers.jsx";
 import { vacanciesAPI, candidatesAPI, leadsAPI, txnAPI } from "./api.js";
 import { CandidateProfile, normCandStatus } from "./EmployerPortal.jsx";
 import { FIN_WRITE_ROLES, STAGES, isBackwardMove, stagesLost, DOC_TRACKS, trackProgress, lastTrackStep } from "./constants.js";
@@ -346,7 +346,7 @@ function VacancyDetail({
   const [finForm, setFinForm] = useState({
     type: "income", amount: "", cat: "Boshqa", desc: "",
     date: new Date().toISOString().slice(0, 10),
-    paymentMethod: "cash", source: "balance",
+    paymentMethod: "cash", account: "", source: "balance",
   });
   const canWriteMoney = FIN_WRITE_ROLES.includes(user.role);
   const openFin = (mode, cand = null) => {
@@ -354,7 +354,7 @@ function VacancyDetail({
     setFinForm({
       type: "income", amount: "", cat: "Boshqa", desc: "",
       date: new Date().toISOString().slice(0, 10),
-      paymentMethod: "cash", source: "balance",
+      paymentMethod: "cash", account: "", source: "balance",
     });
     setFinModal({ mode, cand });
   };
@@ -459,6 +459,7 @@ function VacancyDetail({
       alert("Bu nomzod mijoz kartasiga bog'lanmagan — avval mijozni biriktiring.");
       return;
     }
+    if (finForm.paymentMethod === "bank" && !finForm.account) { alert("Bank hisobini tanlang (oneconsulting / onejobs)."); return; }
     setFinBusy(true);
     const made = [];
     let fail = 0;
@@ -467,7 +468,7 @@ function VacancyDetail({
         const saved = await txnAPI.create({
           leadId: c.leadId, date: finForm.date, type: finForm.type,
           category: finForm.cat || "", description: finForm.desc || "",
-          amount: amt, paymentMethod: finForm.paymentMethod,
+          amount: amt, paymentMethod: finForm.paymentMethod, account: finForm.paymentMethod === "bank" ? finForm.account : "",
           source: finForm.source || "balance",
         });
         made.push({
@@ -916,6 +917,7 @@ function VacancyDetail({
                     color: finForm.paymentMethod === k ? T.accent : T.muted }}>{l}</button>
               ))}
             </div>
+            <AccountPick method={finForm.paymentMethod} value={finForm.account} onChange={v => setFinForm(p => ({ ...p, account: v }))} T={T} />
           </div>
           <div style={{ flex: 1 }}>
             <label style={labS}>{finForm.type === "income" ? "Qaysi hisobga?" : "Qaysi hisobdan?"}</label>

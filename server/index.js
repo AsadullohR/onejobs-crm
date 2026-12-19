@@ -878,13 +878,28 @@ const FIN_DENIED_MSG = "Ruxsat yo'q: sizda moliya bo'limida faqat ko'rish huquqi
 const denyFinWrite = (req, res, next) =>
   TXN_BLOCKED_ROLES.includes(req.user?.role) ? res.status(403).json({ error: FIN_DENIED_MSG }) : next();
 
+// Every bank or terminal entry (income or expense) must say which bank account it
+// belongs to, so the G'azna can keep a balance per account. Cash has no account.
+// `keep` is the stored account of a row being edited: an old bank row that never had
+// one may be saved again unchanged, but a new or changed one must name an account.
+async function resolveAccount(db, method, provided, keep) {
+  if (method !== "bank" && method !== "terminal") return { account: null };
+  const accounts = (await cashConfig(db)).accounts;
+  const a = String(provided || keep || "");
+  if (accounts.includes(a)) return { account: a };
+  if (!provided && keep === null) return { account: null, legacy: true };
+  return { error: `Hisobni tanlang (${accounts.join(" / ")})` };
+}
+
 app.post("/api/transactions", auth, async (req, res) => {
   if (TXN_BLOCKED_ROLES.includes(req.user.role)) return res.status(403).json({ error: FIN_DENIED_MSG });
   const t = req.body;
   try {
+    const acc = await resolveAccount(pool, t.paymentMethod || "cash", t.account, undefined);
+    if (acc.error) return res.status(400).json({ error: acc.error });
     const { rows } = await pool.query(
-      `INSERT INTO transactions (lead_id, date, type, category, description, amount, currency, receipt_url, payment_method, created_by, emp_id, emp_name, source)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+      `INSERT INTO transactions (lead_id, date, type, category, description, amount, currency, receipt_url, payment_method, created_by, emp_id, emp_name, source, account)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
       [
         t.leadId || null,
         t.date || new Date().toISOString().slice(0, 10),
@@ -899,6 +914,7 @@ app.post("/api/transactions", auth, async (req, res) => {
         t.empId || null,
         t.empName || null,
         t.source === 'confirmed' ? 'confirmed' : 'balance',
+        acc.account,
       ],
     );
     payAudit(pool, req.user, "txn_create", rows[0].id,
@@ -940,9 +956,13 @@ app.put("/api/transactions/:id", auth, denyFinWrite, async (req, res) => {
   try {
     const cur = await loadGuardedTxn(req, res);
     if (!cur) return;
+    const newMethod = t.paymentMethod || "cash";
+    // An unchanged old row without an account may be saved again; changing it needs one.
+    const acc = await resolveAccount(pool, newMethod, t.account, cur.payment_method === newMethod ? (cur.account || null) : undefined);
+    if (acc.error) return res.status(400).json({ error: acc.error });
     const { rows } = await pool.query(
       `UPDATE transactions SET lead_id=$1,date=$2,type=$3,category=$4,description=$5,amount=$6,receipt_url=$7,payment_method=$8,
-              emp_id=COALESCE($10, emp_id), emp_name=COALESCE($11, emp_name), source=COALESCE($12, source)
+              emp_id=COALESCE($10, emp_id), emp_name=COALESCE($11, emp_name), source=COALESCE($12, source), account=$13
        WHERE id=$9 RETURNING *`,
       [
         t.leadId || null,
@@ -959,6 +979,7 @@ app.put("/api/transactions/:id", auth, denyFinWrite, async (req, res) => {
         // null => COALESCE keeps the stored value. Callers that don't send a
         // source (client finance edit, assign-to-employee) must not reset it.
         t.source === 'confirmed' ? 'confirmed' : t.source === 'balance' ? 'balance' : null,
+        acc.account,
       ],
     );
     payAudit(pool, req.user, "txn_update", Number(req.params.id), {
@@ -2567,14 +2588,17 @@ app.get("/api/external-expenses", auth, async (req, res) => {
 app.post("/api/external-expenses", auth, denyFinWrite, async (req, res) => {
   const { date, category, description, amount, recurring } = req.body;
   try {
+    const pm = ['bank', 'terminal'].includes(req.body.paymentMethod) ? req.body.paymentMethod : 'cash';
+    const acc = await resolveAccount(pool, pm, req.body.account, undefined);
+    if (acc.error) return res.status(400).json({ error: acc.error });
     const { rows } = await pool.query(
-      `INSERT INTO external_expenses (date, category, description, amount, recurring, created_by, type, payment_method, source)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+      `INSERT INTO external_expenses (date, category, description, amount, recurring, created_by, type, payment_method, source, account)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
       [date||new Date().toISOString().slice(0,10), category, description||null,
        amount||0, recurring||false, req.user.id,
        req.body.type === 'income' ? 'income' : 'expense',
        ['bank', 'terminal'].includes(req.body.paymentMethod) ? req.body.paymentMethod : 'cash',
-       req.body.source === 'confirmed' ? 'confirmed' : 'balance'],
+       req.body.source === 'confirmed' ? 'confirmed' : 'balance', acc.account],
     );
     res.json(rows[0]);
   } catch (err) { res.status(500).json({ error: err.message }); }
@@ -2583,13 +2607,18 @@ app.post("/api/external-expenses", auth, denyFinWrite, async (req, res) => {
 app.put("/api/external-expenses/:id", auth, denyFinWrite, async (req, res) => {
   const { date, category, description, amount, recurring } = req.body;
   try {
+    const cur = (await pool.query(`SELECT payment_method, account FROM external_expenses WHERE id=$1`, [req.params.id])).rows[0];
+    if (!cur) return res.status(404).json({ error: "Topilmadi" });
+    const newPm = ['bank', 'terminal', 'cash'].includes(req.body.paymentMethod) ? req.body.paymentMethod : (cur.payment_method || 'cash');
+    const acc = await resolveAccount(pool, newPm, req.body.account, (cur.payment_method || 'cash') === newPm ? (cur.account || null) : undefined);
+    if (acc.error) return res.status(400).json({ error: acc.error });
     const { rows } = await pool.query(
-      `UPDATE external_expenses SET date=$1, category=$2, description=$3, amount=$4, recurring=$5, type=COALESCE($7,type), payment_method=COALESCE($8,payment_method), source=COALESCE($9,source)
+      `UPDATE external_expenses SET date=$1, category=$2, description=$3, amount=$4, recurring=$5, type=COALESCE($7,type), payment_method=COALESCE($8,payment_method), source=COALESCE($9,source), account=$10
        WHERE id=$6 RETURNING *`,
       [date, category, description||null, amount||0, recurring||false, req.params.id,
        req.body.type === 'income' ? 'income' : req.body.type === 'expense' ? 'expense' : null,
        ['bank', 'terminal', 'cash'].includes(req.body.paymentMethod) ? req.body.paymentMethod : null,
-       req.body.source === 'confirmed' ? 'confirmed' : req.body.source === 'balance' ? 'balance' : null],
+       req.body.source === 'confirmed' ? 'confirmed' : req.body.source === 'balance' ? 'balance' : null, acc.account],
     );
     res.json(rows[0]);
   } catch (err) { res.status(500).json({ error: err.message }); }
@@ -3999,8 +4028,8 @@ setupCashier({ app, pool, auth, receiptUpload, syncLead: syncCandidatesFromLead 
 const GAZNA_ROLES = ["admin", "finance_manager"];
 async function gaznaState(db) {
   const cfgRow = (await db.query(`SELECT value FROM config WHERE key = 'gaznaOpening'`)).rows[0];
-  let opening = { cash: 0, since: null };
-  try { const v = cfgRow && (typeof cfgRow.value === "string" ? JSON.parse(cfgRow.value) : cfgRow.value); if (v) opening = { cash: Number(v.cash) || 0, since: v.since || null }; } catch (e) { /* default */ }
+  let opening = { cash: 0, since: null, accounts: {} };
+  try { const v = cfgRow && (typeof cfgRow.value === "string" ? JSON.parse(cfgRow.value) : cfgRow.value); if (v) opening = { cash: Number(v.cash) || 0, since: v.since || null, accounts: v.accounts && typeof v.accounts === "object" ? v.accounts : {} }; } catch (e) { /* default */ }
   const since = opening.since || "1970-01-01";
   const ho = (await db.query(
     `SELECT method, COALESCE(SUM(amount),0)::bigint AS s FROM cash_handovers WHERE status = 'confirmed' GROUP BY method`)).rows;
@@ -4020,6 +4049,34 @@ async function gaznaState(db) {
   const debtByAccount = {};
   hoA.forEach((r) => { debtByAccount[r.a] = (debtByAccount[r.a] || 0) + Number(r.s); });
   depA.forEach((r) => { debtByAccount[r.a] = (debtByAccount[r.a] || 0) - Number(r.s); });
+  // Bank balance per account, counted from the day the opening amounts were set:
+  // opening + bank income - bank expenses + terminal money paid into the account.
+  const accNames = (await cashConfig(db)).accounts;
+  const openAcc = opening.accounts || {};
+  const bankSum = async (type) => {
+    const t = (await db.query(
+      `SELECT account AS a, COALESCE(SUM(amount),0)::bigint AS s FROM transactions
+        WHERE payment_method = 'bank' AND type = $1 AND account IS NOT NULL AND date >= $2 GROUP BY 1`, [type, since])).rows;
+    const e = (await db.query(
+      `SELECT account AS a, COALESCE(SUM(amount),0)::bigint AS s FROM external_expenses
+        WHERE payment_method = 'bank' AND type = $1 AND account IS NOT NULL AND date >= $2 GROUP BY 1`, [type, since])).rows;
+    const o = {}; t.concat(e).forEach((r) => { o[r.a] = (o[r.a] || 0) + Number(r.s); }); return o;
+  };
+  const bIn = await bankSum("income"), bOut = await bankSum("expense");
+  const tOut = (await db.query(
+    `SELECT a, SUM(s)::bigint AS s FROM (
+       SELECT account AS a, SUM(amount) AS s FROM transactions WHERE payment_method = 'terminal' AND type = 'expense' AND cashier_id IS NULL AND account IS NOT NULL AND date >= $1 GROUP BY 1
+       UNION ALL
+       SELECT account AS a, SUM(amount) AS s FROM external_expenses WHERE payment_method = 'terminal' AND type = 'expense' AND account IS NOT NULL AND date >= $1 GROUP BY 1) q GROUP BY a`, [since])).rows;
+  const depIn = (await db.query(
+    `SELECT account AS a, COALESCE(SUM(amount),0)::bigint AS s FROM gazna_deposits WHERE method = 'terminal' AND account IS NOT NULL AND day >= $1 GROUP BY 1`, [since])).rows;
+  const accountBalances = {};
+  for (const a of accNames) {
+    const o = Number(openAcc[a]) || 0, i = bIn[a] || 0, x = bOut[a] || 0;
+    const dp = Number((depIn.find((r) => r.a === a) || {}).s || 0);
+    const ts = Number((tOut.find((r) => r.a === a) || {}).s || 0);
+    accountBalances[a] = { opening: o, bankIn: i, bankOut: x, terminalPaidIn: dp, terminalSpent: ts, balance: o + i - x + dp };
+  }
   const g = (rows, m) => Number((rows.find((r) => r.method === m) || {}).s || 0);
   const gf = (rows, m) => Number((rows.find((r) => r.method === m) || {}).f || 0);
   const cashIn = g(ho, "cash"), termIn = g(ho, "terminal");
@@ -4041,6 +4098,7 @@ async function gaznaState(db) {
     cash: Math.max(0, cashRaw),          // cash physically in the safe
     borrowed,                            // terminal money used for expenses (shortfall + recorded as terminal)
     debtByAccount,                       // owed to the bank, per bank account
+    accountBalances,                     // bank balance per account (opening + bank in - bank out + terminal paid in)
     terminalDebt: debt,                  // owed to the bank
     terminalOnHand: Math.max(0, debt - borrowed), // terminal money still physically there
   };
@@ -4136,9 +4194,19 @@ function setupGazna({ app, pool, auth }) {
     try {
       const cash = Math.round(Number((req.body || {}).cash));
       if (!Number.isFinite(cash) || cash < 0) return res.status(400).json({ error: "Summani to'g'ri kiriting" });
-      const v = JSON.stringify({ cash, since: dayOf() });
+      // Opening balance of each bank account (what the bank shows today).
+      const names = (await cashConfig(pool)).accounts;
+      const accounts = {};
+      const given = (req.body || {}).accounts || {};
+      for (const a of names) {
+        if (given[a] === undefined || given[a] === "") { accounts[a] = 0; continue; }
+        const n = Math.round(Number(given[a]));
+        if (!Number.isFinite(n)) return res.status(400).json({ error: `${a}: summani to'g'ri kiriting` });
+        accounts[a] = n;
+      }
+      const v = JSON.stringify({ cash, since: dayOf(), accounts });
       await pool.query(`INSERT INTO config (key, value) VALUES ('gaznaOpening', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [v]);
-      await payAudit(pool, req.user, "gazna_opening", null, { cash, since: dayOf() });
+      await payAudit(pool, req.user, "gazna_opening", null, { cash, since: dayOf(), accounts });
       res.json({ ok: true });
     } catch (err) { res.status(500).json({ error: err.message }); }
   });
@@ -4213,6 +4281,8 @@ function setupExpenseBatches({ app, pool, auth }) {
       if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ error: "Summani kiriting" });
       const date = /^\d{4}-\d{2}-\d{2}$/.test(String(b.date || "")) ? b.date : cashToday();
       const method = ["cash", "terminal", "bank"].includes(b.paymentMethod) ? b.paymentMethod : "cash";
+      const acc = await resolveAccount(pool, method, b.account, undefined);
+      if (acc.error) return res.status(400).json({ error: acc.error });
       await cl.query("BEGIN");
       const sp = await batchSplit(cl, amount);
       if (sp.n === 0) { await cl.query("ROLLBACK"); return res.status(400).json({ error: "Taqsimlash uchun mijoz topilmadi (3 mln+ to'lagan va Tasdiqlanmagan)" }); }
@@ -4225,10 +4295,10 @@ function setupExpenseBatches({ app, pool, auth }) {
       const shares = sp.ids.map((_, i) => sp.base + (i < sp.rem ? 1 : 0));
       const desc = `${String(b.description || "").slice(0, 200) || String(b.category || "Xarajat")} (taqsimlangan #${bid}, ${sp.n} mijoz)`;
       await cl.query(
-        `INSERT INTO transactions (lead_id, date, type, category, description, amount, currency, payment_method, created_by, emp_id, emp_name, source, batch_id)
-         SELECT x.lead, $1::date, 'expense', $2, $3, x.amt, 'UZS', $4, $5, $6, $7, 'balance', $8
+        `INSERT INTO transactions (lead_id, date, type, category, description, amount, currency, payment_method, created_by, emp_id, emp_name, source, batch_id, account)
+         SELECT x.lead, $1::date, 'expense', $2, $3, x.amt, 'UZS', $4, $5, $6, $7, 'balance', $8, $11
            FROM unnest($9::text[], $10::bigint[]) AS x(lead, amt)`,
-        [date, String(b.category || "Boshqa").slice(0, 80), desc, method, req.user.id, b.empId || null, b.empName || null, bid, sp.ids, shares]);
+        [date, String(b.category || "Boshqa").slice(0, 80), desc, method, req.user.id, b.empId || null, b.empName || null, bid, sp.ids, shares, acc.account]);
       await cl.query("COMMIT");
       payAudit(pool, req.user, "expense_batch_create", null, { id: bid, amount, clients: sp.n, share: sp.base, remainder: sp.rem, category: b.category });
       res.json({ ok: true, id: bid, clients: sp.n, share: sp.base, remainder: sp.rem });
@@ -4436,6 +4506,7 @@ $$ LANGUAGE plpgsql;`);
     // Which pot the money came out of: 'balance' (general funds) or
     // 'confirmed' (Tasdiqlangan — realised profit). Only expenses use it.
     await pool.query(`ALTER TABLE external_expenses ADD COLUMN IF NOT EXISTS source TEXT DEFAULT 'balance'`);
+    await pool.query(`ALTER TABLE external_expenses ADD COLUMN IF NOT EXISTS account TEXT`);
     await pool.query(`ALTER TABLE transactions ADD COLUMN IF NOT EXISTS source TEXT DEFAULT 'balance'`);
     await pool.query(`UPDATE external_expenses SET type='expense' WHERE type IS NULL`);
     await pool.query(`ALTER TABLE transactions ADD COLUMN IF NOT EXISTS emp_id INTEGER`);
