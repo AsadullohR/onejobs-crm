@@ -352,7 +352,8 @@ function VacancyDetail({
   const openFin = (mode, cand = null) => {
     if (!canWriteMoney) { alert("Sizda moliya bo'limida faqat ko'rish huquqi bor."); return; }
     setFinForm({
-      type: "income", amount: "", cat: "Boshqa", desc: "",
+      // Bulk entry is expense-only; client income is recorded one candidate at a time
+      type: mode === "bulk" ? "expense" : "income", amount: "", cat: "Boshqa", desc: "",
       date: new Date().toISOString().slice(0, 10),
       paymentMethod: "cash", account: "", source: "balance",
     });
@@ -870,7 +871,7 @@ function VacancyDetail({
           )}
         </div>
 
-        <div style={{ display: "flex", gap: 6, marginBottom: 12 }}>
+        {finModal.mode !== "bulk" && <div style={{ display: "flex", gap: 6, marginBottom: 12 }}>
           {[["income", "Kirim"], ["expense", "Chiqim"]].map(([k, l]) => (
             <button key={k} onClick={() => setFinForm(p => ({ ...p, type: k, cat: "Boshqa" }))}
               style={{ flex: 1, padding: "8px", borderRadius: 8, fontFamily: "inherit", cursor: "pointer",
@@ -879,7 +880,7 @@ function VacancyDetail({
                 background: finForm.type === k ? (k === "income" ? "#16a34a18" : `${T.red}18`) : "transparent",
                 color: finForm.type === k ? (k === "income" ? "#16a34a" : T.red) : T.muted }}>{l}</button>
           ))}
-        </div>
+        </div>}
 
         <label style={labS}>Summa (so'm) *</label>
         <MoneyInput value={finForm.amount} onChange={v => setFinForm(p => ({ ...p, amount: v }))}

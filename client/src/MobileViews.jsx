@@ -228,10 +228,6 @@ export function MobileFinance({ txns: allTxns, setTxns, leads, extExps, user, co
 
       {/* Action buttons */}
       {view === "summary" && <div style={{ display: "flex", gap: 8, padding: "12px 14px" }}>
-        <button onClick={() => openForm("income")}
-          style={{ flex: 1, height: 44, borderRadius: 10, background: `${T.green}20`, color: T.green, border: `1px solid ${T.green}44`, fontWeight: 700, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>
-          + Kirim
-        </button>
         <button onClick={() => openForm("expense")}
           style={{ flex: 1, height: 44, borderRadius: 10, background: `${T.red}20`, color: T.red, border: `1px solid ${T.red}44`, fontWeight: 700, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>
           + Chiqim
@@ -278,17 +274,6 @@ export function MobileFinance({ txns: allTxns, setTxns, leads, extExps, user, co
               <button onClick={() => setModal(null)} style={{ background: "none", border: "none", fontSize: 18, cursor: "pointer", color: T.muted }}>{I.x}</button>
             </div>
             <div style={{ display: "grid", gap: 12 }}>
-              <div>
-                <label style={labS}>Tur</label>
-                <div style={{ display: "flex", gap: 6 }}>
-                  {["income", "expense"].map(ty => (
-                    <button key={ty} onClick={() => setForm(p => ({ ...p, type: ty }))}
-                      style={{ flex: 1, height: 40, borderRadius: 8, border: `1px solid ${form.type === ty ? T.accent : T.border}`, background: form.type === ty ? `${T.accent}18` : "transparent", color: form.type === ty ? T.accent : T.muted, fontWeight: 700, cursor: "pointer", fontSize: 12, fontFamily: "inherit" }}>
-                      {ty === "income" ? "💚 Kirim" : "🔴 Chiqim"}
-                    </button>
-                  ))}
-                </div>
-              </div>
               <div>
                 <label style={labS}>Kategoriya</label>
                 <select value={form.cat} onChange={e => setForm(p => ({ ...p, cat: e.target.value }))} style={{ ...inpS, height: 44 }}>
