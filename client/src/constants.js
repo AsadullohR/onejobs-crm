@@ -275,6 +275,9 @@ const confirmSnapshotProfit = (leadTxns = []) => {
   return inc - exp;
 };
 
+// Only these roles can add / edit / delete income or expense (the server enforces the same list).
+const FIN_WRITE_ROLES = ["admin", "finance_manager"];
+
 export {
 STAGES, DONE, LOST, gS,
 INIT_LEADS, INIT_TASKS, INIT_TXN,
@@ -283,6 +286,6 @@ RAW_LEADS, FIN_MAP,
 SALARY_CATS, isPayrollTxn, isConfirmedSpend, isConfirmedIncome,
 confirmedLeadProfit, confirmedIncome, confirmedSpend,
 calcTasdiqlangan, calcSofFoyda, confirmSnapshotProfit,
-PROGRESS_STAGES, isBackwardMove, stagesLost,
+PROGRESS_STAGES, isBackwardMove, stagesLost, FIN_WRITE_ROLES,
 DOC_TRACKS, trackProgress, lastTrackStep
 };

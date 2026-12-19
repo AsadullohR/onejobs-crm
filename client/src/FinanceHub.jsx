@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { useT } from "./theme.js";
-import { DONE, isPayrollTxn, calcTasdiqlangan } from "./constants.js";
+import { DONE, isPayrollTxn, calcTasdiqlangan, FIN_WRITE_ROLES } from "./constants.js";
 import { uid, fmtMs, fmtD, inp, I, MoneyInput } from "./helpers.jsx";
 import { Finance } from "./Finance.jsx";
 import { batchAPI } from "./api.js";
@@ -30,7 +30,8 @@ function ExternalExpenses({ user, addNotif, items = [], setItems }) {
   const [filterMonth, setFilterMonth] = useState(new Date().toISOString().slice(0,7));
   const f = (k, v) => setForm(p => ({ ...p, [k]: v }));
 
-  const canSplit = ["admin", "finance_manager", "manager"].includes(user?.role);
+  const viewOnly = !FIN_WRITE_ROLES.includes(user?.role);
+  const canSplit = ["admin", "finance_manager"].includes(user?.role);
   useEffect(() => { if (canSplit) batchAPI.getAll().then(r => setBatches(r || [])).catch(() => {}); }, [canSplit]);
 
   useEffect(() => {
@@ -137,7 +138,7 @@ function ExternalExpenses({ user, addNotif, items = [], setItems }) {
       </div>
 
       {/* Add form */}
-      <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, padding: 16, marginBottom: 16 }}>
+      {!viewOnly && <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, padding: 16, marginBottom: 16 }}>
         <div style={{ fontSize: 11, fontWeight: 700, color: T.muted, marginBottom: 12 }}>
           + Yangi {form.type === "income" ? "kirim" : "xarajat"}
         </div>
@@ -196,7 +197,7 @@ function ExternalExpenses({ user, addNotif, items = [], setItems }) {
             + Qo'shish
           </button>
         </div>
-      </div>
+      </div>}
 
       {filteredBatches.length > 0 && (
         <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, overflow: "hidden", marginBottom: 16 }}>
@@ -213,7 +214,7 @@ function ExternalExpenses({ user, addNotif, items = [], setItems }) {
                 {b.clients} mijoz × ≈{fmtMs(Math.floor(b.amount / Math.max(1, b.clients)))}
               </span>
               <span style={{ fontSize: 13, fontWeight: 800, minWidth: 120, textAlign: "right", color: T.red }}>-{fmtMs(b.amount)} so'm</span>
-              <button onClick={async () => {
+              <button hidden={viewOnly} onClick={async () => {
                   if (!confirm("Taqsimot o'chirilsinmi? Barcha mijozlardan shu xarajat olib tashlanadi.")) return;
                   try { await batchAPI.delete(b.id); setBatches(p => p.filter(x => x.id !== b.id)); setTimeout(() => window.location.reload(), 500); }
                   catch (e) { alert(e.message); }
@@ -288,9 +289,9 @@ function ExternalExpenses({ user, addNotif, items = [], setItems }) {
                     color: isInc(item) ? T.green : T.red }}>
                     {isInc(item) ? "+" : "-"}{fmtMs(item.amount)} so'm
                   </span>
-                  <button onClick={() => { setEditId(item.id); setEditVal({ date: item.date, category: item.category, description: item.description, amount: item.amount, type: item.type || 'expense', paymentMethod: item.paymentMethod || item.payment_method || 'cash' }); }}
+                  <button hidden={viewOnly} onClick={() => { setEditId(item.id); setEditVal({ date: item.date, category: item.category, description: item.description, amount: item.amount, type: item.type || 'expense', paymentMethod: item.paymentMethod || item.payment_method || 'cash' }); }}
                     style={{ padding: "4px 10px", borderRadius: 6, background: `${T.accent}15`, color: T.accent, border: `1px solid ${T.accent}33`, cursor: "pointer", fontSize: 10 }}>✏️</button>
-                  <button onClick={() => del(item.id)}
+                  <button hidden={viewOnly} onClick={() => del(item.id)}
                     style={{ padding: "4px 10px", borderRadius: 6, background: `${T.red}15`, color: T.red, border: `1px solid ${T.red}33`, cursor: "pointer", fontSize: 10 }}>🗑</button>
                 </>
               )}
