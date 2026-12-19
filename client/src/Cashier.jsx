@@ -363,7 +363,7 @@ function ClosingPanel({ day, closing, summary, cfg, onDone }) {
 }
 
 // ─── Drawer ledger: opening + received - handed to G'azna = closing ──────────
-function LedgerBox({ data, canEnter, isToday, onChanged }) {
+function LedgerBox({ data, canEnter, isToday, onChanged, accounts = [] }) {
   const T = useT();
   const inpS = inp(T);
   const [method, setMethod] = useState("cash");
@@ -372,7 +372,10 @@ function LedgerBox({ data, canEnter, isToday, onChanged }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const L = data.ledger;
+  const [hAccount, setHAccount] = useState("");
   if (!L) return null;
+  const byAcc = L.terminalByAccount || {};
+  const accKeys = [...accounts, ...Object.keys(byAcc).filter((a) => !accounts.includes(a))];
   const open = canEnter && isToday && !data.closing;
   const card = { background: T.card, border: `1px solid ${T.border}`, borderRadius: 14, padding: "14px 16px", marginBottom: 14 };
   const th = { fontSize: 9, fontWeight: 700, color: T.muted, textTransform: "uppercase", padding: "6px 8px", textAlign: "right" };
@@ -382,9 +385,14 @@ function LedgerBox({ data, canEnter, isToday, onChanged }) {
     const amt = Number(amount);
     if (!amt || amt <= 0) return setErr("Summani kiriting");
     if (amt > L[method].closing) return setErr(`Kassada yetarli emas: ${fmtMs(L[method].closing)} so'm bor`);
-    if (!window.confirm(`${fmtMs(amt)} so'm ${method === "cash" ? "naqd" : "terminal"} G'aznaga topshirilsinmi?`)) return;
+    if (method === "terminal") {
+      if (!hAccount) return setErr("Qaysi hisobdagi terminal pulini topshiryapsiz? Hisobni tanlang");
+      const have = (byAcc[hAccount] || { closing: 0 }).closing;
+      if (amt > have) return setErr(`${hAccount} hisobida yetarli emas: ${fmtMs(have)} so'm bor`);
+    }
+    if (!window.confirm(`${fmtMs(amt)} so'm ${method === "cash" ? "naqd" : `terminal (${hAccount})`} G'aznaga topshirilsinmi?`)) return;
     setBusy(true);
-    try { await cashierAPI.handover({ method, amount: amt, note }); setAmount(""); setNote(""); onChanged && onChanged(); }
+    try { await cashierAPI.handover({ method, amount: amt, note, ...(method === "terminal" ? { account: hAccount } : {}) }); setAmount(""); setNote(""); onChanged && onChanged(); }
     catch (ex) { setErr(ex.message); }
     setBusy(false);
   };
@@ -411,6 +419,11 @@ function LedgerBox({ data, canEnter, isToday, onChanged }) {
           </tbody>
         </table>
       </div>
+      {Object.keys(byAcc).length > 0 && (
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+          {Object.entries(byAcc).map(([a, v]) => <span key={a} style={{ fontSize: 11, fontWeight: 700, color: METHODS.terminal.c }}>💳 {a}: {fmtMs(v.closing)}</span>)}
+        </div>
+      )}
       <div style={{ fontSize: 10, color: T.muted, marginTop: 6 }}>Bank to'lovlari to'g'ridan-to'g'ri bankka tushadi, kassaga kirmaydi. G'aznaga topshirish xarajat emas.</div>
 
       {(data.handovers || []).length > 0 && (
@@ -432,6 +445,12 @@ function LedgerBox({ data, canEnter, isToday, onChanged }) {
         <>
           <Label>G'aznaga topshirish</Label>
           <Seg value={method} onChange={setMethod} options={["cash", "terminal"].map((m) => ({ k: m, label: `${METHODS[m].icon} ${METHODS[m].label}`, c: METHODS[m].c, grow: true }))} />
+          {method === "terminal" && (
+            <>
+              <Label>Qaysi hisobdagi terminal puli</Label>
+              <Seg value={hAccount} onChange={setHAccount} options={accKeys.map((a) => ({ k: a, label: `${a} · ${fmtMs((byAcc[a] || { closing: 0 }).closing)}` }))} />
+            </>
+          )}
           <div style={{ height: 8 }} />
           <MoneyInput value={amount} onChange={setAmount} placeholder="0" style={{ ...inpS, height: 44, fontSize: 18, fontWeight: 800, textAlign: "right" }} />
           <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Izoh (ixtiyoriy)" style={{ ...inpS, height: 38, marginTop: 8 }} />
@@ -470,7 +489,7 @@ function DayView({ day, cfg, onChanged }) {
       </div>
       {cfg.canEnter && isToday && !data.closing && <PaymentForm cfg={cfg} onSaved={changed} />}
       <TotalsBar summary={data.summary} />
-      <LedgerBox data={data} canEnter={cfg.canEnter} isToday={isToday} onChanged={changed} />
+      <LedgerBox data={data} canEnter={cfg.canEnter} isToday={isToday} onChanged={changed} accounts={cfg.accounts || []} />
       <DayTable payments={data.payments} />
       {cfg.canEnter && !data.closing && data.payments.length > 0 && <CloseBox day={data.day} summary={{ ...data.summary, cash: data.ledger ? data.ledger.cash.closing : data.summary.cash }} onDone={changed} />}
       {data.closing && <ClosingPanel day={data.day} closing={data.closing} summary={{ ...data.summary, cash: data.ledger ? data.ledger.cash.closing : data.summary.cash }} cfg={cfg} onDone={changed} />}
@@ -554,7 +573,7 @@ function GaznaTab() {
   const inpS = inp(T);
   const [d, setD] = useState(null);
   const [err, setErr] = useState("");
-  const [method, setMethod] = useState("cash");
+  const [dAccount, setDAccount] = useState("");
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [open, setOpen] = useState("");
@@ -571,8 +590,9 @@ function GaznaTab() {
   const deposit = () => {
     const amt = Number(amount);
     if (!amt || amt <= 0) return setErr("Summani kiriting");
-    if (!window.confirm(`${fmtMs(amt)} so'm ${method === "cash" ? "naqd" : "terminal"} bankka topshirildimi?`)) return;
-    run(async () => { await gaznaAPI.deposit({ method, amount: amt, note }); setAmount(""); setNote(""); });
+    if (!dAccount) return setErr("Qaysi hisobga topshirilganini tanlang");
+    if (!window.confirm(`${fmtMs(amt)} so'm terminal puli ${dAccount} hisobiga topshirildimi?`)) return;
+    run(async () => { await gaznaAPI.deposit({ method: "terminal", account: dAccount, amount: amt, note }); setAmount(""); setNote(""); });
   };
   const box = (lb, v, c, sub) => (
     <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, padding: "10px 12px" }}>
@@ -582,8 +602,8 @@ function GaznaTab() {
     </div>
   );
   const log = [
-    ...d.deposits.map((x) => ({ at: x.createdAt, t: `🏦 Bankka: ${METHODS[x.method].icon} ${fmtMs(x.amount)} so'm`, w: x.byName })),
-    ...d.recent.map((x) => ({ at: x.at, t: `${x.status === "confirmed" ? "✅ Qabul" : "✖ Rad"}: ${METHODS[x.method].icon} ${fmtMs(x.amount)} so'm (${x.byName || "—"})${x.reason ? " — " + x.reason : ""}`, w: x.confName })),
+    ...d.deposits.map((x) => ({ at: x.createdAt, t: `🏦 Bankka${x.account ? ` (${x.account})` : ""}: ${METHODS[x.method].icon} ${fmtMs(x.amount)} so'm`, w: x.byName })),
+    ...d.recent.map((x) => ({ at: x.at, t: `${x.status === "confirmed" ? "✅ Qabul" : "✖ Rad"}: ${METHODS[x.method].icon} ${fmtMs(x.amount)} so'm (${x.byName || "—"})${x.account ? ` · ${x.account}` : ""}${x.reason ? " — " + x.reason : ""}`, w: x.confName })),
   ].sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 25);
   return (
     <div style={{ maxWidth: 900, margin: "0 auto" }}>
@@ -592,6 +612,7 @@ function GaznaTab() {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 8, marginBottom: 14 }}>
         {box("💵 NAQD (G'aznada)", s.cash, METHODS.cash.c, `jami kirim ${fmtMs(s.cashIn)} · xarajat ${fmtMs(s.expenses)}`)}
         {box("💳 TERMINAL (bank oldidagi qarz)", s.terminalDebt, METHODS.terminal.c, `shundan hozir G'aznada: ${fmtMs(s.terminalOnHand)}`)}
+        {Object.entries(s.debtByAccount || {}).filter(([, v]) => v !== 0).map(([a, v]) => box(`🏦 ${a} oldidagi qarz`, v, METHODS.terminal.c, "bankka topshirilishi kerak"))}
         {s.borrowedReal > 0 && box("↔ Terminaldan olingan", s.borrowedReal, "#d97706", "xarajat uchun ishlatilgan, bankka qaytariladi")}
         {s.shortfall > 0 && box("❗ Hisobda tushuntirilmagan kamomad", s.shortfall, T.red, "boshlang'ich naqdni yoki topshirishlarni tekshiring")}
       </div>
@@ -603,7 +624,7 @@ function GaznaTab() {
         {d.pending.map((h) => (
           <div key={h.id} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "8px 0", borderTop: `1px solid ${T.border}`, marginTop: 8 }}>
             <div style={{ flex: 1, minWidth: 160 }}>
-              <div style={{ fontSize: 14, fontWeight: 800, color: METHODS[h.method].c }}>{METHODS[h.method].icon} {fmtMs(h.amount)} so'm</div>
+              <div style={{ fontSize: 14, fontWeight: 800, color: METHODS[h.method].c }}>{METHODS[h.method].icon} {fmtMs(h.amount)} so'm{h.account ? ` · ${h.account}` : ""}</div>
               <div style={{ fontSize: 10, color: T.muted }}>{h.byName} · {fmtDay(h.day)} {fmtTime(h.createdAt)}{h.note ? ` · ${h.note}` : ""}</div>
             </div>
             <button type="button" disabled={busy} onClick={() => confirm(h)} style={{ border: "none", background: "#16a34a", color: "#fff", borderRadius: 9, padding: "9px 14px", fontSize: 12, fontWeight: 800, cursor: "pointer", fontFamily: "inherit" }}>✅ Qabul qildim</button>
@@ -613,10 +634,10 @@ function GaznaTab() {
       </div>
 
       <div style={card}>
-        <div style={{ fontSize: 13, fontWeight: 800, color: T.text }}>🏦 Bankka topshirish</div>
-        <div style={{ fontSize: 11, color: T.muted, marginTop: 4 }}>Mavjud: naqd {fmtMs(s.cash)} · terminal {fmtMs(Math.min(s.terminalDebt, s.terminalOnHand + s.cash))} so'm (qarz {fmtMs(s.terminalDebt)})</div>
-        <Label>Turi</Label>
-        <Seg value={method} onChange={setMethod} options={["cash", "terminal"].map((m) => ({ k: m, label: `${METHODS[m].icon} ${METHODS[m].label}`, c: METHODS[m].c, grow: true }))} />
+        <div style={{ fontSize: 13, fontWeight: 800, color: T.text }}>🏦 Bankka topshirish (terminal)</div>
+        <div style={{ fontSize: 11, color: T.muted, marginTop: 4 }}>Terminal puli bankka topshirilganda shu yerga yozing. Qarz: {fmtMs(s.terminalDebt)} so'm</div>
+        <Label>Qaysi hisobga</Label>
+        <Seg value={dAccount} onChange={setDAccount} options={(d.accounts || []).map((a) => ({ k: a, label: `${a} · qarz ${fmtMs(Math.max(0, (s.debtByAccount || {})[a] || 0))}`, grow: true }))} />
         <div style={{ height: 8 }} />
         <MoneyInput value={amount} onChange={setAmount} placeholder="0" style={{ ...inpS, height: 44, fontSize: 18, fontWeight: 800, textAlign: "right" }} />
         <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Izoh (ixtiyoriy)" style={{ ...inpS, height: 38, marginTop: 8 }} />

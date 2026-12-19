@@ -3469,7 +3469,7 @@ const CASH_METHODS = ["cash", "terminal", "bank"];
 const CASH_ENTER_ROLES = ["cashier", "admin"];
 const CASH_APPROVE_ROLES = ["admin", "finance_manager"];
 const CASH_VIEW_ROLES = ["cashier", "admin", "manager", "finance_manager"];
-const DEFAULT_CASH_ACCOUNTS = ["2001", "2003", "onejobs"];
+const DEFAULT_CASH_ACCOUNTS = ["oneconsulting", "onejobs"];
 const DEFAULT_CASH_CATEGORIES = ["XBA To'lov", "1-Qism", "2-Qism", "3-Qism", "Boshqa"];
 const cashToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: APP_TZ }).format(new Date());
 const isDay = (x) => /^\d{4}-\d{2}-\d{2}$/.test(String(x || ""));
@@ -3521,6 +3521,8 @@ async function ensureCashierSchema(db) {
   )`);
   await db.query(`CREATE INDEX IF NOT EXISTS idx_handover_day ON cash_handovers(day)`);
   await db.query(`ALTER TABLE cash_handovers ADD COLUMN IF NOT EXISTS reject_reason TEXT`);
+  // Which bank account a terminal handover belongs to (the account the customer paid into).
+  await db.query(`ALTER TABLE cash_handovers ADD COLUMN IF NOT EXISTS account TEXT`);
   // Money the Moliya manager takes from the G'azna to the bank (cash or terminal).
   await db.query(`CREATE TABLE IF NOT EXISTS gazna_deposits (
     id         BIGSERIAL PRIMARY KEY,
@@ -3531,6 +3533,10 @@ async function ensureCashierSchema(db) {
     created_by INTEGER,
     created_at TIMESTAMPTZ DEFAULT NOW()
   )`);
+  await db.query(`ALTER TABLE gazna_deposits ADD COLUMN IF NOT EXISTS account TEXT`);
+  // The accounts were first called 2001 / 2003 / onejobs; they are now oneconsulting / onejobs.
+  // Drop a stale saved list so the new names apply (nothing else keeps the old names).
+  await db.query(`DELETE FROM config WHERE key = 'cashierAccounts' AND value::text ~ '2001|2003'`);
   // A terminal deposit may be partly paid from cash in the safe (repaying terminal money that was spent).
   await db.query(`ALTER TABLE gazna_deposits ADD COLUMN IF NOT EXISTS from_cash BIGINT DEFAULT 0`);
   await db.query(`CREATE TABLE IF NOT EXISTS payment_audit (
@@ -3592,6 +3598,21 @@ async function cashLedger(db, day) {
     L[r.m].opening -= Number(r.before); L[r.m].handed += Number(r.today);
   }
   for (const m of LEDGER_METHODS) L[m].closing = L[m].opening + L[m].income - L[m].handed;
+  // Terminal money split by the bank account it was paid into (a handover is made per account).
+  const incA = await db.query(
+    `SELECT COALESCE(account,'—') AS a, COALESCE(SUM(amount) FILTER (WHERE date < $1),0)::bigint AS before,
+            COALESCE(SUM(amount) FILTER (WHERE date = $1),0)::bigint AS today
+       FROM transactions WHERE cashier_id IS NOT NULL AND payment_method = 'terminal' AND date <= $1 GROUP BY 1`, [day]);
+  const outA = await db.query(
+    `SELECT COALESCE(account,'—') AS a, COALESCE(SUM(amount) FILTER (WHERE day < $1),0)::bigint AS before,
+            COALESCE(SUM(amount) FILTER (WHERE day = $1),0)::bigint AS today
+       FROM cash_handovers WHERE status <> 'rejected' AND method = 'terminal' AND day <= $1 GROUP BY 1`, [day]);
+  const A = {};
+  const slot = (a) => (A[a] = A[a] || { opening: 0, income: 0, handed: 0, closing: 0 });
+  for (const r of incA.rows) { const x = slot(r.a); x.opening += Number(r.before); x.income += Number(r.today); }
+  for (const r of outA.rows) { const x = slot(r.a); x.opening -= Number(r.before); x.handed += Number(r.today); }
+  for (const a of Object.keys(A)) A[a].closing = A[a].opening + A[a].income - A[a].handed;
+  L.terminalByAccount = A;
   return L;
 }
 
@@ -3787,9 +3808,9 @@ function setupCashier({ app, pool, auth, receiptUpload, syncLead }) {
         summary: summarizeCash(rows),
         ledger: await cashLedger(pool, day),
         handovers: (await pool.query(
-          `SELECT h.id, h.method, h.amount, h.status, h.note, h.created_at, h.confirmed_at, u.name AS by_name
+          `SELECT h.id, h.method, h.amount, h.status, h.note, h.account, h.created_at, h.confirmed_at, u.name AS by_name
              FROM cash_handovers h LEFT JOIN users u ON u.id = h.created_by WHERE h.day = $1 ORDER BY h.created_at`, [day]))
-          .rows.map((h) => ({ id: Number(h.id), method: h.method, amount: Number(h.amount), status: h.status, note: h.note,
+          .rows.map((h) => ({ id: Number(h.id), method: h.method, account: h.account, amount: Number(h.amount), status: h.status, note: h.note,
                               createdAt: h.created_at, confirmedAt: h.confirmed_at, byName: h.by_name })),
         closing: await closingFor(pool, day),
       });
@@ -3835,10 +3856,20 @@ function setupCashier({ app, pool, auth, receiptUpload, syncLead }) {
       const L = await cashLedger(pool, day);
       if (amount > L[method].closing)
         return res.status(400).json({ error: `Kassada ${method === "cash" ? "naqd" : "terminal"} yetarli emas: ${L[method].closing} so'm bor` });
+      // Terminal money is handed over per bank account, so the G'azna knows which account it owes.
+      let account = null;
+      if (method === "terminal") {
+        const cfg = await cashConfig(pool);
+        account = String(b.account || "");
+        if (!cfg.accounts.includes(account) && !(account === "—" && L.terminalByAccount["—"])) return res.status(400).json({ error: "Hisobni tanlang" });
+        const have = (L.terminalByAccount[account] || { closing: 0 }).closing;
+        if (amount > have) return res.status(400).json({ error: `${account} hisobida terminal yetarli emas: ${have} so'm bor` });
+        if (account === "—") account = null;
+      }
       const { rows } = await pool.query(
-        `INSERT INTO cash_handovers (day, method, amount, note, created_by) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
-        [day, method, amount, String(b.note || "").slice(0, 300) || null, req.user.id]);
-      await payAudit(pool, req.user, "cashier_handover", null, { id: Number(rows[0].id), day, method, amount });
+        `INSERT INTO cash_handovers (day, method, amount, note, created_by, account) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
+        [day, method, amount, String(b.note || "").slice(0, 300) || null, req.user.id, account]);
+      await payAudit(pool, req.user, "cashier_handover", null, { id: Number(rows[0].id), day, method, amount, account });
       res.json({ ok: true, id: Number(rows[0].id) });
     } catch (err) { res.status(500).json({ error: err.message }); }
   });
@@ -3982,6 +4013,13 @@ async function gaznaState(db) {
     `SELECT COALESCE(SUM(amount),0)::bigint AS s FROM external_expenses WHERE type = 'expense' AND payment_method = 'terminal' AND date >= $1`, [since])).rows[0];
   const txeT = (await db.query(
     `SELECT COALESCE(SUM(amount),0)::bigint AS s FROM transactions WHERE type = 'expense' AND payment_method = 'terminal' AND cashier_id IS NULL AND date >= $1`, [since])).rows[0];
+  const hoA = (await db.query(
+    `SELECT COALESCE(account,'—') AS a, COALESCE(SUM(amount),0)::bigint AS s FROM cash_handovers WHERE status = 'confirmed' AND method = 'terminal' GROUP BY 1`)).rows;
+  const depA = (await db.query(
+    `SELECT COALESCE(account,'—') AS a, COALESCE(SUM(amount),0)::bigint AS s FROM gazna_deposits WHERE method = 'terminal' GROUP BY 1`)).rows;
+  const debtByAccount = {};
+  hoA.forEach((r) => { debtByAccount[r.a] = (debtByAccount[r.a] || 0) + Number(r.s); });
+  depA.forEach((r) => { debtByAccount[r.a] = (debtByAccount[r.a] || 0) - Number(r.s); });
   const g = (rows, m) => Number((rows.find((r) => r.method === m) || {}).s || 0);
   const gf = (rows, m) => Number((rows.find((r) => r.method === m) || {}).f || 0);
   const cashIn = g(ho, "cash"), termIn = g(ho, "terminal");
@@ -4002,6 +4040,7 @@ async function gaznaState(db) {
     borrowedReal, shortfall: borrowed - borrowedReal,
     cash: Math.max(0, cashRaw),          // cash physically in the safe
     borrowed,                            // terminal money used for expenses (shortfall + recorded as terminal)
+    debtByAccount,                       // owed to the bank, per bank account
     terminalDebt: debt,                  // owed to the bank
     terminalOnHand: Math.max(0, debt - borrowed), // terminal money still physically there
   };
@@ -4015,21 +4054,22 @@ function setupGazna({ app, pool, auth }) {
     try {
       const st = await gaznaState(pool);
       const pending = (await pool.query(
-        `SELECT h.id, h.day::text AS day, h.method, h.amount, h.note, h.created_at, u.name AS by_name
+        `SELECT h.id, h.day::text AS day, h.method, h.amount, h.note, h.account, h.created_at, u.name AS by_name
            FROM cash_handovers h LEFT JOIN users u ON u.id = h.created_by WHERE h.status = 'pending' ORDER BY h.created_at`)).rows;
       const recent = (await pool.query(
-        `SELECT h.id, h.day::text AS day, h.method, h.amount, h.status, h.reject_reason, h.confirmed_at, u.name AS by_name, c.name AS conf_name
+        `SELECT h.id, h.day::text AS day, h.method, h.amount, h.account, h.status, h.reject_reason, h.confirmed_at, u.name AS by_name, c.name AS conf_name
            FROM cash_handovers h LEFT JOIN users u ON u.id = h.created_by LEFT JOIN users c ON c.id = h.confirmed_by
           WHERE h.status <> 'pending' ORDER BY h.confirmed_at DESC NULLS LAST LIMIT 20`)).rows;
       const deps = (await pool.query(
-        `SELECT d.id, d.day::text AS day, d.method, d.amount, d.note, d.created_at, u.name AS by_name
+        `SELECT d.id, d.day::text AS day, d.method, d.amount, d.account, d.note, d.created_at, u.name AS by_name
            FROM gazna_deposits d LEFT JOIN users u ON u.id = d.created_by ORDER BY d.created_at DESC LIMIT 20`)).rows;
       res.json({
         state: st,
-        pending: pending.map((h) => ({ id: Number(h.id), day: h.day, method: h.method, amount: Number(h.amount), note: h.note, createdAt: h.created_at, byName: h.by_name })),
-        recent: recent.map((h) => ({ id: Number(h.id), day: h.day, method: h.method, amount: Number(h.amount), status: h.status,
+        accounts: (await cashConfig(pool)).accounts,
+        pending: pending.map((h) => ({ id: Number(h.id), day: h.day, method: h.method, account: h.account, amount: Number(h.amount), note: h.note, createdAt: h.created_at, byName: h.by_name })),
+        recent: recent.map((h) => ({ id: Number(h.id), day: h.day, method: h.method, account: h.account, amount: Number(h.amount), status: h.status,
           reason: h.reject_reason, at: h.confirmed_at, byName: h.by_name, confName: h.conf_name })),
-        deposits: deps.map((d) => ({ id: Number(d.id), day: d.day, method: d.method, amount: Number(d.amount), note: d.note, createdAt: d.created_at, byName: d.by_name })),
+        deposits: deps.map((d) => ({ id: Number(d.id), day: d.day, method: d.method, account: d.account, amount: Number(d.amount), note: d.note, createdAt: d.created_at, byName: d.by_name })),
       });
     } catch (err) { res.status(500).json({ error: err.message }); }
   });
@@ -4071,11 +4111,22 @@ function setupGazna({ app, pool, auth }) {
       // (money spent as "terminal") is paid from cash in the safe.
       const limit = method === "cash" ? st.cash : Math.min(st.terminalDebt, st.terminalOnHand + st.cash);
       if (amount > limit) return res.status(400).json({ error: `G'aznada yetarli emas: ${limit} so'm bor` });
+      // Terminal repayments are made to one specific bank account, so each account's debt goes down on its own.
+      let account = null;
+      if (method === "terminal") {
+        const cfg = await cashConfig(pool);
+        account = String(b.account || "");
+        const known = cfg.accounts.includes(account) || (account === "—" && st.debtByAccount["—"] > 0);
+        if (!known) return res.status(400).json({ error: "Hisobni tanlang" });
+        const owed = Math.max(0, st.debtByAccount[account] || 0);
+        if (amount > owed) return res.status(400).json({ error: `${account} hisobi oldidagi qarz ${owed} so'm, undan ko'p topshirib bo'lmaydi` });
+        if (account === "—") account = null;
+      }
       const fromCash = method === "terminal" ? Math.max(0, amount - st.terminalOnHand) : 0;
       const { rows } = await pool.query(
-        `INSERT INTO gazna_deposits (day, method, amount, from_cash, note, created_by) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
-        [dayOf(), method, amount, fromCash, String(b.note || "").slice(0, 300) || null, req.user.id]);
-      await payAudit(pool, req.user, "gazna_deposit", null, { id: Number(rows[0].id), method, amount, fromCash });
+        `INSERT INTO gazna_deposits (day, method, amount, from_cash, note, created_by, account) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+        [dayOf(), method, amount, fromCash, String(b.note || "").slice(0, 300) || null, req.user.id, account]);
+      await payAudit(pool, req.user, "gazna_deposit", null, { id: Number(rows[0].id), method, amount, fromCash, account });
       res.json({ ok: true, id: Number(rows[0].id) });
     } catch (err) { res.status(500).json({ error: err.message }); }
   });
