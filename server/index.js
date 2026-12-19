@@ -4028,8 +4028,8 @@ setupCashier({ app, pool, auth, receiptUpload, syncLead: syncCandidatesFromLead 
 const GAZNA_ROLES = ["admin", "finance_manager"];
 async function gaznaState(db) {
   const cfgRow = (await db.query(`SELECT value FROM config WHERE key = 'gaznaOpening'`)).rows[0];
-  let opening = { cash: 0, since: null, accounts: {} };
-  try { const v = cfgRow && (typeof cfgRow.value === "string" ? JSON.parse(cfgRow.value) : cfgRow.value); if (v) opening = { cash: Number(v.cash) || 0, since: v.since || null, accounts: v.accounts && typeof v.accounts === "object" ? v.accounts : {} }; } catch (e) { /* default */ }
+  let opening = { cash: 0, since: null, accounts: {}, debts: {} };
+  try { const v = cfgRow && (typeof cfgRow.value === "string" ? JSON.parse(cfgRow.value) : cfgRow.value); if (v) opening = { cash: Number(v.cash) || 0, since: v.since || null, accounts: v.accounts && typeof v.accounts === "object" ? v.accounts : {}, debts: v.debts && typeof v.debts === "object" ? v.debts : {} }; } catch (e) { /* default */ }
   const since = opening.since || "1970-01-01";
   const ho = (await db.query(
     `SELECT method, COALESCE(SUM(amount),0)::bigint AS s FROM cash_handovers WHERE status = 'confirmed' GROUP BY method`)).rows;
@@ -4047,6 +4047,8 @@ async function gaznaState(db) {
   const depA = (await db.query(
     `SELECT COALESCE(account,'—') AS a, COALESCE(SUM(amount),0)::bigint AS s FROM gazna_deposits WHERE method = 'terminal' GROUP BY 1`)).rows;
   const debtByAccount = {};
+  // Debt already owed to each account's bank on the opening day.
+  Object.entries(opening.debts || {}).forEach(([a, v]) => { if (Number(v)) debtByAccount[a] = Number(v); });
   hoA.forEach((r) => { debtByAccount[r.a] = (debtByAccount[r.a] || 0) + Number(r.s); });
   depA.forEach((r) => { debtByAccount[r.a] = (debtByAccount[r.a] || 0) - Number(r.s); });
   // Bank balance per account, counted from the day the opening amounts were set:
@@ -4087,7 +4089,8 @@ async function gaznaState(db) {
   const cashRaw = opening.cash + cashIn - expenses - cashBanked;
   const borrowedAuto = Math.max(0, -cashRaw);
   const borrowed = borrowedAuto + termSpent;
-  const debt = termIn - termBanked;
+  const openDebt = Object.values(opening.debts || {}).reduce((x, v) => x + (Number(v) || 0), 0);
+  const debt = termIn - termBanked + openDebt;
   // You cannot have taken more terminal money than is owed: anything above the
   // debt is a shortfall the records do not explain (opening cash too low, a
   // handover not entered...). It is shown separately and never warned as "borrowed".
@@ -4204,9 +4207,17 @@ function setupGazna({ app, pool, auth }) {
         if (!Number.isFinite(n)) return res.status(400).json({ error: `${a}: summani to'g'ri kiriting` });
         accounts[a] = n;
       }
-      const v = JSON.stringify({ cash, since: dayOf(), accounts });
+      const debts = {};
+      const givenD = (req.body || {}).debts || {};
+      for (const a of names) {
+        if (givenD[a] === undefined || givenD[a] === "") { debts[a] = 0; continue; }
+        const n = Math.round(Number(givenD[a]));
+        if (!Number.isFinite(n) || n < 0) return res.status(400).json({ error: `${a}: qarz summasini to'g'ri kiriting` });
+        debts[a] = n;
+      }
+      const v = JSON.stringify({ cash, since: dayOf(), accounts, debts });
       await pool.query(`INSERT INTO config (key, value) VALUES ('gaznaOpening', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [v]);
-      await payAudit(pool, req.user, "gazna_opening", null, { cash, since: dayOf(), accounts });
+      await payAudit(pool, req.user, "gazna_opening", null, { cash, since: dayOf(), accounts, debts });
       res.json({ ok: true });
     } catch (err) { res.status(500).json({ error: err.message }); }
   });
