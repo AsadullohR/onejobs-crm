@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import { useT } from "./theme.js";
 import { STAGES, DONE, LOST } from "./constants.js";
-import { uid, fmtM, fmtMs, fmtD, isOD, inp, lab, I, Pill, Av, Modal, SearchSelect, gS } from "./helpers.jsx";
+import { openDataUrl, uid, fmtM, fmtMs, fmtD, isOD, inp, lab, I, Pill, Av, Modal, SearchSelect, gS } from "./helpers.jsx";
 import { candidatesAPI, leadDocsAPI, leadsAPI } from "./api.js";
 import { MINISTRY_FIELDS, toIsoDate, normalizeMinistryCv, validateMinistryCv } from "./ministryCv.mjs";
 
@@ -108,6 +108,7 @@ const [form,setForm]=useState({
     na:      { label:"— N/A",      next:"pending" },
   };
   const [leadDocs, setLeadDocs] = useState({});
+  const [docsErr, setDocsErr] = useState("");
   // Status change timeline from status_log
   const [statusHistory, setStatusHistory] = useState([]);
   useEffect(() => {
@@ -122,7 +123,7 @@ const [form,setForm]=useState({
         docs.forEach(d => { map[d.docType] = d; });
         setLeadDocs(map);
       })
-      .catch(() => {});
+      .catch(err => { console.error("Hujjatlar yuklanmadi", err); setDocsErr(err.message || "xato"); });
   }, [lead.id]);
   const updateDoc = async (docType, status, notes) => {
     if (!lead.id) return;
@@ -309,14 +310,7 @@ const [form,setForm]=useState({
             ["q3","3-Qism","q3R","#3b82f6","q3Receipt","q3Date","3-Qism To'lov sana"],
           ].map(([k,lb,rk,c,rcp,dateKey,dateLabel])=>{
             const rcpData=form[rcp];
-            const openRcp=()=>{
-              if(!rcpData)return;
-              if(rcpData.startsWith("data:")){
-                const w=window.open();
-                if(rcpData.startsWith("data:application/pdf"))w.document.write(`<iframe src="${rcpData}" style="width:100%;height:100%;border:none"></iframe>`);
-                else w.document.write(`<img src="${rcpData}" style="max-width:100%"/>`);
-              } else { window.open(rcpData,"_blank"); }
-            };
+            const openRcp=()=>openDataUrl(rcpData);
             const downloadRcp=()=>{
               const a=document.createElement("a");
               a.href=rcpData;
@@ -383,12 +377,7 @@ const [form,setForm]=useState({
               const hasFile = !!docEntry.fileData;
               const openFile = () => {
                 if(!/^data:(image\/|application\/pdf)/.test(docEntry.fileData)){ downloadFile(); return; }
-                const w = window.open();
-                if(docEntry.fileData.startsWith("data:application/pdf")){
-                  w.document.write(`<iframe src="${docEntry.fileData}" style="width:100%;height:100%;border:none"></iframe>`);
-                } else {
-                  w.document.write(`<img src="${docEntry.fileData}" style="max-width:100%"/>`);
-                }
+                openDataUrl(docEntry.fileData);
               };
               const downloadFile = () => {
                 const a = document.createElement("a");
@@ -424,6 +413,7 @@ const [form,setForm]=useState({
             };
           return <div>
             <div style={{fontSize:11,color:T.muted,marginBottom:10}}>Hujjatlar yuklash (Hamkor uchun ham mavjud)</div>
+            {docsErr&&<div style={{fontSize:11,color:T.red,background:`${T.red}15`,border:`1px solid ${T.red}44`,borderRadius:8,padding:"8px 11px",marginBottom:10}}>❌ Hujjatlar yuklanmadi ({docsErr}). Sahifani yangilang — yuklangan fayllar o'chmagan.</div>}
             <div style={{fontSize:11,fontWeight:800,color:T.text,marginBottom:8}}>👤 Nomzod hujjatlari</div>
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:16}}>{CLIENT_DOCS.map(renderDocCard)}</div>
             <div style={{fontSize:11,fontWeight:800,color:T.text,marginBottom:8}}>🏢 Ish beruvchi hujjatlari</div>
