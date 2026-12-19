@@ -17,6 +17,7 @@ pg.types.setTypeParser(1184, v => v); // TIMESTAMPTZ
 pg.types.setTypeParser(1082, v => v); // DATE
 const crypto = require("crypto");
 const { makeCvPatchHandler } = require("./ministryCv");
+const { setupReceiptCapture } = require("./receiptCapture");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const cors = require("cors");
@@ -4016,6 +4017,8 @@ const receiptUpload = multer({
   fileFilter: (req, file, cb) => cb(null, /\.(jpe?g|png|gif|pdf)$/i.test(file.originalname)),
 });
 setupCashier({ app, pool, auth, receiptUpload, syncLead: syncCandidatesFromLead });
+// QR code -> phone camera -> check photo for the Kassa (see receiptCapture.js)
+setupReceiptCapture({ app, auth, needRole, enterRoles: CASH_ENTER_ROLES, receiptUpload });
 
 
 // ─── G'AZNA (Moliya manager's safe) ──────────────────────────────────────────

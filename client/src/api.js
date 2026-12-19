@@ -138,6 +138,8 @@ export const cashierAPI = {
   closings: (from, to) => req("GET", `/api/cashier/closings?from=${from || ""}&to=${to || ""}`),
   approve: (day, body) => req("POST", `/api/cashier/closings/${day}/approve`, body),
   reopen: (day, body) => req("POST", `/api/cashier/closings/${day}/reopen`, body),
+  receiptSession: () => req("POST", "/api/cashier/receipt-session"),
+  receiptSessionStatus: (token) => req("GET", `/api/cashier/receipt-session/${token}`),
   uploadReceipt: async (file) => {
     const token = _token || localStorage.getItem("onejobs_token");
     const fd = new FormData();
