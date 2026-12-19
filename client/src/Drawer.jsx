@@ -299,13 +299,15 @@ const [form,setForm]=useState({
 
         {/* PAYMENTS */}
         {tab==="pay"&&!isPartner&&<div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+          <div style={{gridColumn:"1 / -1",fontSize:11,color:T.muted,background:T.card2,border:`1px solid ${T.border}`,borderRadius:8,padding:"8px 11px"}}>
+            ℹ️ To'lovlar Kassa orqali avtomatik belgilanadi. Bu yerda faqat ko'rish mumkin.
+          </div>
           {[
             ["xba","XBA To'lov","xbaR","#f97316","xbaReceipt","xbaDate","XBA To'lov sana"],
             ["q1","1-Qism","q1R","#ec4899","q1Receipt","q1Date","1-Qism To'lov sana"],
             ["q2","2-Qism","q2R","#8b5cf6","q2Receipt","q2Date","2-Qism To'lov sana"],
             ["q3","3-Qism","q3R","#3b82f6","q3Receipt","q3Date","3-Qism To'lov sana"],
           ].map(([k,lb,rk,c,rcp,dateKey,dateLabel])=>{
-            const canChangeDate=!form[dateKey]||["admin","manager"].includes(user.role);
             const rcpData=form[rcp];
             const openRcp=()=>{
               if(!rcpData)return;
@@ -326,18 +328,17 @@ const [form,setForm]=useState({
               {/* Checkbox row */}
               <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
                 <label style={{display:"flex",alignItems:"center",gap:8,cursor:"pointer",fontSize:13,fontWeight:700,color:form[k]?c:T.sub}}>
-                  <input type="checkbox" checked={form[k]||false} onChange={e=>f(k,e.target.checked)} style={{width:16,height:16,accentColor:c}}/>{lb}
+                  <input type="checkbox" checked={form[k]||false} readOnly disabled style={{width:16,height:16,accentColor:c}}/>{lb}
                 </label>
                 <span style={{fontSize:16}}>{form[k]?"✅":"⬜"}</span>
               </div>
               {/* Date */}
               <div>
                 <div style={{fontSize:9,fontWeight:700,color:T.muted,marginBottom:3}}>{dateLabel}</div>
-                <input type="date" value={form[dateKey]||""} onChange={e=>f(dateKey,e.target.value)}
-                  disabled={!canChangeDate}
-                  title={canChangeDate?"":"Faqat menejer/admin o'zgartira oladi"}
+                <input type="date" value={form[dateKey]||""} readOnly disabled
+                  title="Kassa orqali avtomatik belgilanadi"
                   style={{...inpS,fontSize:10,padding:"3px 7px",width:"100%",
-                    opacity:canChangeDate?1:0.55,cursor:canChangeDate?"pointer":"not-allowed",
+                    opacity:0.7,cursor:"not-allowed",
                     borderColor:form[dateKey]?c:T.border}}/>
               </div>
               {/* Receipt */}
@@ -346,19 +347,9 @@ const [form,setForm]=useState({
                   <div style={{display:"flex",gap:4}}>
                     <button onClick={openRcp} style={{flex:1,fontSize:9,fontWeight:700,padding:"4px 0",borderRadius:5,border:`1px solid ${c}`,background:`${c}15`,color:c,cursor:"pointer"}}>👁 Ko'rish</button>
                     <button onClick={downloadRcp} style={{flex:1,fontSize:9,fontWeight:700,padding:"4px 0",borderRadius:5,border:`1px solid ${T.green}`,background:`${T.green}15`,color:T.green,cursor:"pointer"}}>⬇ Yuklab</button>
-                    <button onClick={()=>f(rcp,null)} style={{fontSize:9,padding:"4px 6px",borderRadius:5,border:`1px solid ${T.border}`,background:T.card2,color:T.muted,cursor:"pointer"}}>✕</button>
                   </div>
                 ):(
-                  <label style={{display:"flex",alignItems:"center",justifyContent:"center",gap:4,fontSize:9,color:T.muted,cursor:"pointer",background:T.card,border:`1px dashed ${T.border}`,borderRadius:5,padding:"5px 0"}}>
-                    📎 Chek yuklash
-                    <input type="file" accept="image/*,application/pdf" style={{display:"none"}} onChange={e=>{
-                      const file=e.target.files[0];if(!file)return;
-                      const reader=new FileReader();
-                      reader.onload=ev=>f(rcp,ev.target.result);
-                      reader.readAsDataURL(file);
-                      e.target.value="";
-                    }}/>
-                  </label>
+                  <div style={{fontSize:9,color:T.muted,textAlign:"center",padding:"5px 0"}}>Chek yo'q</div>
                 )}
               </div>
             </div>
