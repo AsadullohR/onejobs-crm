@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import QRCode from "qrcode";
 import { useT } from "./theme.js";
 import { inp, fmtMs, MoneyInput } from "./helpers.jsx";
 import { cashierAPI, gaznaAPI } from "./api.js";
@@ -71,6 +72,7 @@ function PaymentForm({ cfg, onSaved }) {
   const [note, setNote] = useState("");
   const [receipt, setReceipt] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [phoneOpen, setPhoneOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
   const [okMsg, setOkMsg] = useState("");
@@ -172,6 +174,16 @@ function PaymentForm({ cfg, onSaved }) {
           <input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="Terminal cheki yoki bank hujjati raqami"
             style={{ ...inpS, height: 42 }} />
           <Label>Chek rasmi (ixtiyoriy)</Label>
+          {receipt && /\.(jpe?g|png|gif)$/i.test(receipt) && (
+            <div style={{ margin: "6px 0" }}><img src={receipt} alt="Chek" style={{ maxHeight: 140, borderRadius: 8, border: `1px solid ${T.border}` }} /></div>
+          )}
+          {phoneOpen
+            ? <PhoneCapture onDone={(u) => { setReceipt(u); setPhoneOpen(false); }} onCancel={() => setPhoneOpen(false)} />
+            : <button type="button" onClick={() => setPhoneOpen(true)}
+                style={{ display: "block", width: "100%", height: 42, borderRadius: 10, border: `1px solid ${T.border}`, background: T.card2, color: T.text, fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", marginBottom: 6 }}>
+                📱 {receipt ? "Qayta olish (telefon bilan)" : "Telefon bilan chek rasmini olish (QR)"}
+              </button>}
+          <div style={{ fontSize: 10, color: T.muted, margin: "2px 0" }}>yoki fayldan:</div>
           <input type="file" accept="image/*,application/pdf" capture="environment" onChange={onFile} style={{ fontSize: 12, color: T.text }} />
           {uploading && <span style={{ fontSize: 11, color: T.muted }}> yuklanmoqda…</span>}
           {receipt && <span style={{ fontSize: 11, color: "#16a34a" }}> ✓ yuklandi</span>}
@@ -188,6 +200,50 @@ function PaymentForm({ cfg, onSaved }) {
           fontWeight: 800, cursor: saving ? "wait" : "pointer", opacity: saving || uploading ? 0.6 : 1, fontFamily: "inherit" }}>
         {saving ? "Saqlanmoqda…" : "💾 Saqlash"}
       </button>
+    </div>
+  );
+}
+
+// Phone-camera check photo: shows a one-time QR code; the phone that scans it takes the photo and the
+// computer picks it up here (polling). The file is stored like any other receipt, so onDone just gets its URL.
+function PhoneCapture({ onDone, onCancel }) {
+  const T = useT();
+  const [qr, setQr] = useState("");
+  const [msg, setMsg] = useState("");
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    let dead = false, timer = null;
+    setQr(""); setMsg("");
+    (async () => {
+      try {
+        const s = await cashierAPI.receiptSession();
+        const img = await QRCode.toDataURL(s.url, { width: 220, margin: 1 });
+        if (dead) return;
+        setQr(img);
+        const started = Date.now();
+        const tick = async () => {
+          if (dead) return;
+          try {
+            const st = await cashierAPI.receiptSessionStatus(s.token);
+            if (st.status === "done") { onDone(st.url); return; }
+          } catch (e) { if (!dead) { setMsg("Havola eskirdi — yangisini oching"); return; } }
+          if (Date.now() - started > (s.expiresInSec || 600) * 1000) { setMsg("Vaqt tugadi — yangi QR kod oching"); return; }
+          timer = setTimeout(tick, 2000);
+        };
+        timer = setTimeout(tick, 2000);
+      } catch (e) { if (!dead) setMsg(e.message || "QR kod yaratib bo'lmadi"); }
+    })();
+    return () => { dead = true; if (timer) clearTimeout(timer); };
+  }, [round]);
+  return (
+    <div style={{ border: `1px solid ${T.border}`, borderRadius: 12, padding: 12, marginTop: 6, textAlign: "center", background: T.card2 }}>
+      <div style={{ fontSize: 12, color: T.text, fontWeight: 700, marginBottom: 6 }}>📱 Telefon kamerasi bilan skanerlang</div>
+      {qr ? <img src={qr} alt="QR" width={200} height={200} style={{ background: "#fff", borderRadius: 8, padding: 6 }} /> : <div style={{ height: 200, color: T.muted, fontSize: 12, paddingTop: 80 }}>{msg || "Tayyorlanmoqda…"}</div>}
+      <div style={{ fontSize: 11, color: msg && qr ? T.red : T.muted, margin: "6px 0" }}>{msg && qr ? msg : "Rasm olingach, bu yerda o'zi paydo bo'ladi (10 daqiqa ichida)."}</div>
+      <div style={{ display: "flex", gap: 8, justifyContent: "center" }}>
+        <button type="button" onClick={() => setRound((r) => r + 1)} style={{ border: `1px solid ${T.border}`, background: "transparent", color: T.text, borderRadius: 8, padding: "6px 10px", fontSize: 11, cursor: "pointer", fontFamily: "inherit" }}>Yangi QR</button>
+        <button type="button" onClick={onCancel} style={{ border: `1px solid ${T.border}`, background: "transparent", color: T.muted, borderRadius: 8, padding: "6px 10px", fontSize: 11, cursor: "pointer", fontFamily: "inherit" }}>Yopish</button>
+      </div>
     </div>
   );
 }
