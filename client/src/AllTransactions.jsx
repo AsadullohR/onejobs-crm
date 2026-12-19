@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from "react";
 import { useT } from "./theme.js";
 import { isPayrollTxn } from "./constants.js";
-import { fmtMs, inp } from "./helpers.jsx";
+import { fmtMs, inp, ReceiptThumb } from "./helpers.jsx";
 
 const ORIGINS = {
   client:   { label: "Mijoz",   c: "#2563eb" },
@@ -59,6 +59,7 @@ function AllTransactions({ txns, extExps, leads }) {
         method: t.paymentMethod || "cash",
         account: t.account || "",
         status: t.approval || "",
+        receiptUrl: t.receiptUrl || "",
       });
     }
     for (const e of extExps) {
@@ -75,6 +76,7 @@ function AllTransactions({ txns, extExps, leads }) {
         method: e.paymentMethod || e.payment_method || "cash",
         account: "",
         status: "",
+        receiptUrl: "",
       });
     }
     return out.sort((a, b) => (b.date > a.date ? 1 : b.date < a.date ? -1 : 0));
@@ -194,6 +196,7 @@ function AllTransactions({ txns, extExps, leads }) {
                 <div style={{ fontSize: 13, fontWeight: 800, color: r.kind === "income" ? T.green : T.red }}>{r.kind === "income" ? "+" : "−"}{fmtMs(r.amount)}</div>
                 <div style={{ fontSize: 9, fontWeight: 700, color: METHOD_COLOR[r.method] || "#059669" }}>{METHOD_LABEL[r.method] || "NAQD"}{r.account ? ` · ${r.account}` : ""}</div>
                 {r.status === "pending" && <div style={{ fontSize: 8, fontWeight: 700, color: "#d97706" }}>KUTMOQDA</div>}
+                {r.receiptUrl && <div style={{ marginTop: 4 }}><ReceiptThumb url={r.receiptUrl} size={30} /></div>}
               </div>
             </div>
           ))}
@@ -205,7 +208,7 @@ function AllTransactions({ txns, extExps, leads }) {
           <thead>
             <tr>
               <th style={th}>Sana</th><th style={th}>Manba</th><th style={th}>Kim / Mijoz</th>
-              <th style={th}>Kategoriya</th><th style={th}>Izoh</th><th style={{ ...th, textAlign: "right" }}>Summa</th><th style={th}>Usul</th>
+              <th style={th}>Kategoriya</th><th style={th}>Izoh</th><th style={{ ...th, textAlign: "right" }}>Summa</th><th style={th}>Usul</th><th style={th}>Chek</th>
             </tr>
           </thead>
           <tbody>
@@ -222,9 +225,10 @@ function AllTransactions({ txns, extExps, leads }) {
                   {r.kind === "income" ? "+" : "−"}{fmtMs(r.amount)}
                 </td>
                 <td style={{ ...td, fontSize: 10, fontWeight: 700, color: METHOD_COLOR[r.method] || "#059669" }}>{METHOD_LABEL[r.method] || "NAQD"}{r.account ? ` · ${r.account}` : ""}{r.status === "pending" && <div style={{ color: "#d97706", fontSize: 9 }}>KUTMOQDA</div>}</td>
+                <td style={td}>{r.receiptUrl ? <ReceiptThumb url={r.receiptUrl} /> : <span style={{ color: T.muted }}>—</span>}</td>
               </tr>
             ))}
-            {!filtered.length && <tr><td colSpan={7} style={{ ...td, textAlign: "center", color: T.muted, padding: 28 }}>Operatsiya topilmadi</td></tr>}
+            {!filtered.length && <tr><td colSpan={8} style={{ ...td, textAlign: "center", color: T.muted, padding: 28 }}>Operatsiya topilmadi</td></tr>}
           </tbody>
         </table>
       </div>

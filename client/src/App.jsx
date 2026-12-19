@@ -432,7 +432,7 @@ const deleteLead = useCallback(async (id) => {
           empId:t.emp_id||null, empName:t.emp_name||"", by:t.created_by,
           paymentMethod:t.payment_method||'cash',
           source:t.source||'balance', batchId:t.batch_id||null,
-          account:t.account||'', reference:t.reference||'', approval:t.approval_status||'', cashierId:t.cashier_id||null,
+          account:t.account||'', reference:t.reference||'', receiptUrl:t.receipt_url||'', approval:t.approval_status||'', cashierId:t.cashier_id||null,
         })));
         if(extExpsRes?.length) setExtExps(extExpsRes);
         if(debtsRes?.length) setDebts(debtsRes);
