@@ -51,13 +51,7 @@ function Finance({
   const [repSrc, setRepSrc] = useState("all"); // all | import | manual
   const [repFrom, setRepFrom] = useState("");
   const [repTo, setRepTo] = useState("");
-  const [showImport, setShowImport] = useState(false);
-  const [importText, setImportText] = useState("");
-  const [importResult, setImportResult] = useState(null);
-  const [csvHeaders, setCsvHeaders] = useState([]);
-  const [colMap, setColMap] = useState({});
   const fileRef = useRef();
-  const csvRef = useRef();
   const f = (k, v) => setForm((p) => ({ ...p, [k]: v }));
   const [debtForm, setDebtForm] = useState({
     amt: "",
@@ -178,14 +172,14 @@ function Finance({
   const clearBulk = () => { setBulkSel(new Set()); setBulkMode(false); setBulkForm(null); };
   const selectAllVisible = () => setBulkSel(new Set(visLeads.map((l) => l.id)));
 
-  const openBulkTxn = (type) => {
-    const cats = type === "income"
-      ? (config?.txnInc || ["Asosiy kirim", "XBA", "Shartnoma", "Boshqa"])
-      : (config?.txnExp || ["Xizmat", "Transport", "Hujjat", "Maosh", "Boshqa"]);
+  // Bulk entry is expense-only: client income is recorded one by one (Kassa / single form)
+  const openBulkTxn = (type = "expense") => {
+    if (type !== "expense") return;
+    const cats = config?.txnExp || ["Xizmat", "Transport", "Hujjat", "Maosh", "Boshqa"];
     setBulkForm({ type, cat: cats[0] || "", amount: "", desc: "", date: new Date().toISOString().slice(0, 10), source: "balance" });
   };
 
-  // B — apply one income/expense to every selected client
+  // B — apply one expense to every selected client
   const saveBulkTxn = async () => {
     const ids = [...bulkSel];
     const amt = Number(bulkForm.amount);
@@ -390,186 +384,6 @@ function Finance({
     a.click();
   };
 
-  // CSV IMPORT – parse and show column mapper
-  const parseImportCSV = (text) => {
-    const lines = text.trim().split("\n").filter(Boolean);
-    if (lines.length < 2) {
-      setImportResult({ error: "Kamida 2 qator kerak (sarlavha + ma'lumot)" });
-      return;
-    }
-    const headers = lines[0]
-      .split(",")
-      .map((h) => h.trim().replace(/^"|"$/g, ""));
-    setCsvHeaders(headers);
-    // Auto-detect column mapping
-    const autoMap = {};
-    const fieldMap = {
-      id: ["id", "uid", "ID", "code"],
-      name: ["name", "ism", "nom", "mijoz"],
-      totalIncome: ["totalIncome", "total_income", "kirim", "income"],
-      totalExpense: ["totalExpense", "total_expense", "chiqim", "expense"],
-      netBalance: ["netBalance", "net_balance", "balans", "balance"],
-      dest: ["dest", "destination", "yo'nalish", "yonalish"],
-      note: ["note", "izoh", "comment"],
-      status: ["status", "holat"],
-      createdAt: ["createdAt", "created_at", "sana", "date"],
-    };
-    headers.forEach((h, i) => {
-      Object.entries(fieldMap).forEach(([field, aliases]) => {
-        if (aliases.some((a) => h.toLowerCase().includes(a.toLowerCase())))
-          autoMap[field] = i;
-      });
-    });
-    setColMap(autoMap);
-    setImportResult({
-      headers,
-      rows: lines.slice(1).map((l) => {
-        // handle quoted commas
-        const parts = [];
-        let cur = "";
-        let inQ = false;
-        for (const ch of l) {
-          if (ch === '"') inQ = !inQ;
-          else if (ch === "," && !inQ) {
-            parts.push(cur);
-            cur = "";
-          } else cur += ch;
-        }
-        parts.push(cur);
-        return parts.map((p) => p.trim().replace(/^"|"$/g, ""));
-      }),
-      parsed: true,
-    });
-  };
-
-  const applyImport = () => {
-    if (!importResult?.rows) return;
-    let imported = 0;
-    let updated = 0;
-    const newTxns = [...txns];
-    importResult.rows.forEach((row) => {
-      const get = (field) =>
-        colMap[field] != null ? row[colMap[field]] || "" : "";
-      const leadId = get("id") || get("name");
-      const name = get("name");
-      const inc = parseFloat(get("totalIncome")) || 0;
-      const exp = parseFloat(get("totalExpense")) || 0;
-      const dest = get("dest");
-      const note = get("note");
-      if (!leadId && !name) return;
-      // Find existing lead by id or name
-      const existing = leads.find((l) => l.id === leadId || l.name === name);
-      if (existing) {
-        // Update lead dest/note if provided
-        if (dest || note) {
-          setLeads((prev) =>
-            prev.map((l) =>
-              l.id === existing.id
-                ? { ...l, dest: dest || l.dest, note: note || l.note }
-                : l,
-            ),
-          );
-        }
-        // Add finance summary as transactions if they don't already match
-        const fi = lf(existing.id);
-        if (Math.abs(fi.inc - inc) > 100 && inc > 0) {
-          newTxns.push({
-            id: uid(),
-            leadId: existing.id,
-            type: "income",
-            cat: "Import",
-            desc: "CSV import",
-            amount: inc,
-            date: new Date().toISOString().slice(0, 10),
-            by: user.id,
-          });
-        }
-        if (Math.abs(fi.exp - exp) > 100 && exp > 0) {
-          newTxns.push({
-            id: uid(),
-            leadId: existing.id,
-            type: "expense",
-            cat: "Import",
-            desc: "CSV import",
-            amount: exp,
-            date: new Date().toISOString().slice(0, 10),
-            by: user.id,
-          });
-        }
-        updated++;
-      } else if (name) {
-        // Create new minimal lead
-        const newId = leadId || `IMP-${Date.now()}`;
-        setLeads((prev) => [
-          ...prev,
-          {
-            id: newId,
-            name,
-            phone: "",
-            status: "Yangi",
-            country: "",
-            sector: "",
-            source: "Import",
-            gender: "",
-            ownerSales: null,
-            ownerConsult: null,
-            ownerDocs: null,
-            comment: "",
-            q1: false,
-            q2: false,
-            q3: false,
-            xba: false,
-            kpiSales: false,
-            kpiConsult: false,
-            kpiDocs: false,
-            dest,
-            note,
-            history: [],
-            sofFoyda: null,
-            docs: {},
-            createdAt: new Date().toISOString().slice(0, 10),
-          },
-        ]);
-        if (inc > 0)
-          newTxns.push({
-            id: uid(),
-            leadId: newId,
-            type: "income",
-            cat: "Import",
-            desc: "CSV import",
-            amount: inc,
-            date: new Date().toISOString().slice(0, 10),
-            by: user.id,
-          });
-        if (exp > 0)
-          newTxns.push({
-            id: uid(),
-            leadId: newId,
-            type: "expense",
-            cat: "Import",
-            desc: "CSV import",
-            amount: exp,
-            date: new Date().toISOString().slice(0, 10),
-            by: user.id,
-          });
-        imported++;
-      }
-    });
-    // Persist new transactions to DB
-    const prevLen = txns.length;
-    const addedTxns = newTxns.slice(prevLen);
-    setTxns(newTxns);
-    setImportResult({ done: true, imported, updated });
-    setShowImport(false);
-    setImportText("");
-    setCsvHeaders([]);
-    setColMap({});
-    // Fire-and-forget: save each new txn to server
-    addedTxns.forEach(t => {
-      txnAPI.create({ leadId: t.leadId, type: t.type, cat: t.cat, desc: t.desc, amount: t.amount, date: t.date }).catch(() => {});
-    });
-    addNotif && addNotif(`📥 Import: ${imported} yangi, ${updated} yangilandi`);
-  };
 
   // Debts for current lead
   const addDebt = async () => {
@@ -732,22 +546,6 @@ function Finance({
           </div>
           <div style={{ display: "flex", gap: 3, marginBottom: 4 }}>
             <button
-              onClick={() => setShowImport((s) => !s)}
-              style={{
-                flex: 1,
-                padding: "3px",
-                borderRadius: 4,
-                background: showImport ? `${T.accent}22` : T.card2,
-                color: showImport ? T.accent : T.muted,
-                border: `1px solid ${showImport ? T.accent + "44" : T.border}`,
-                cursor: "pointer",
-                fontSize: 7,
-                fontWeight: 600,
-              }}
-            >
-              📥 Import CSV
-            </button>
-            <button
               hidden={viewOnly}
               onClick={() => openAdd("income", null)}
               style={{
@@ -782,185 +580,6 @@ function Finance({
               +Chiqim
             </button>
           </div>
-          {/* CSV Import panel */}
-          {showImport && (
-            <div
-              style={{
-                background: T.card2,
-                border: `1px solid ${T.border}`,
-                borderRadius: 7,
-                padding: "8px 9px",
-                marginTop: 4,
-              }}
-            >
-              <div
-                style={{
-                  fontSize: 9,
-                  fontWeight: 700,
-                  color: T.text,
-                  marginBottom: 5,
-                }}
-              >
-                📥 CSV Import (mijoz moliyasi)
-              </div>
-              <div style={{ fontSize: 8, color: T.muted, marginBottom: 4 }}>
-                Sarlavhalar:
-                uid,id,name,dest,note,status,createdAt,totalIncome,totalExpense,netBalance
-              </div>
-              <input
-                type="file"
-                ref={csvRef}
-                accept=".csv,text/csv"
-                style={{ display: "none" }}
-                onChange={(e) => {
-                  const r = new FileReader();
-                  r.onload = (ev) => {
-                    setImportText(ev.target.result);
-                    parseImportCSV(ev.target.result);
-                  };
-                  r.readAsText(e.target.files[0]);
-                }}
-              />
-              <button
-                onClick={() => csvRef.current.click()}
-                style={{
-                  width: "100%",
-                  padding: "4px",
-                  borderRadius: 5,
-                  background: T.accent,
-                  color: "#fff",
-                  border: "none",
-                  cursor: "pointer",
-                  fontSize: 8,
-                  fontWeight: 700,
-                  marginBottom: 4,
-                }}
-              >
-                📁 CSV fayl tanlash
-              </button>
-              <textarea
-                value={importText}
-                onChange={(e) => {
-                  setImportText(e.target.value);
-                  if (e.target.value.trim()) parseImportCSV(e.target.value);
-                }}
-                placeholder={"uid,id,name,dest...\ndata1,data2,..."}
-                rows={3}
-                style={{
-                  ...inpS,
-                  width: "100%",
-                  fontSize: 8,
-                  resize: "vertical",
-                  marginBottom: 4,
-                }}
-              />
-              {/* Column mapper */}
-              {csvHeaders.length > 0 && (
-                <div>
-                  <div
-                    style={{
-                      fontSize: 8,
-                      fontWeight: 700,
-                      color: T.text,
-                      marginBottom: 4,
-                    }}
-                  >
-                    Ustunlarni moslashtirish:
-                  </div>
-                  <div
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "1fr 1fr",
-                      gap: 3,
-                      marginBottom: 6,
-                    }}
-                  >
-                    {Object.entries(FIELD_NAMES).map(([field, label]) => (
-                      <div
-                        key={field}
-                        style={{
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 1,
-                        }}
-                      >
-                        <span
-                          style={{
-                            fontSize: 7,
-                            color: T.muted,
-                            fontWeight: 600,
-                          }}
-                        >
-                          {label}
-                        </span>
-                        <select
-                          value={colMap[field] ?? ""}
-                          onChange={(e) =>
-                            setColMap((p) => ({
-                              ...p,
-                              [field]:
-                                e.target.value === ""
-                                  ? undefined
-                                  : Number(e.target.value),
-                            }))
-                          }
-                          style={{ ...inpS, padding: "2px 4px", fontSize: 7 }}
-                        >
-                          <option value="">– yo'q –</option>
-                          {csvHeaders.map((h, i) => (
-                            <option key={i} value={i}>
-                              {h}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    ))}
-                  </div>
-                  {importResult?.rows && (
-                    <div
-                      style={{ fontSize: 8, color: T.muted, marginBottom: 4 }}
-                    >
-                      {importResult.rows.length} ta qator topildi
-                    </div>
-                  )}
-                  <button
-                    onClick={applyImport}
-                    style={{
-                      width: "100%",
-                      padding: "5px",
-                      borderRadius: 5,
-                      background: T.green,
-                      color: "#fff",
-                      border: "none",
-                      cursor: "pointer",
-                      fontSize: 8,
-                      fontWeight: 700,
-                    }}
-                  >
-                    ✓ Import qilish ({importResult?.rows?.length || 0} ta)
-                  </button>
-                </div>
-              )}
-              {importResult?.done && (
-                <div
-                  style={{
-                    fontSize: 9,
-                    color: T.green,
-                    fontWeight: 700,
-                    marginTop: 4,
-                  }}
-                >
-                  ✅ Yangi: {importResult.imported}, Yangilandi:{" "}
-                  {importResult.updated}
-                </div>
-              )}
-              {importResult?.error && (
-                <div style={{ fontSize: 9, color: T.red, marginTop: 4 }}>
-                  ❌ {importResult.error}
-                </div>
-              )}
-            </div>
-          )}
         </div>
         {/* Filter tabs */}
         <div style={{ display: "flex", borderBottom: `1px solid ${T.border}` }}>
@@ -1039,8 +658,6 @@ function Finance({
         {/* Bulk action bar */}
         {bulkMode && bulkSel.size > 0 && (
           <div style={{ padding: "0 6px 6px", display: "flex", gap: 4 }}>
-            <button disabled={bulkBusy} onClick={() => openBulkTxn("income")}
-              style={{ flex: 1, fontSize: 8, fontWeight: 700, padding: "5px 4px", borderRadius: 6, border: "none", background: T.green, color: "#fff", cursor: "pointer", opacity: bulkBusy ? 0.5 : 1 }}>+ Kirim</button>
             <button disabled={bulkBusy} onClick={() => openBulkTxn("expense")}
               style={{ flex: 1, fontSize: 8, fontWeight: 700, padding: "5px 4px", borderRadius: 6, border: "none", background: T.red, color: "#fff", cursor: "pointer", opacity: bulkBusy ? 0.5 : 1 }}>+ Chiqim</button>
             <button disabled={bulkBusy} onClick={bulkTugagan}
