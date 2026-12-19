@@ -16,6 +16,7 @@ pg.types.setTypeParser(1184, v => v); // TIMESTAMPTZ
 // xba_date/q1_date/q2_date/q3_date by a day on every save/load cycle.
 pg.types.setTypeParser(1082, v => v); // DATE
 const crypto = require("crypto");
+const { makeCvPatchHandler } = require("./ministryCv");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const cors = require("cors");
@@ -437,6 +438,11 @@ app.put("/api/leads/:id/profile-fields", auth, async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+
+// Ministry fields inside leads.cv (passport, birth date, JSHSHIR, departure date, platform
+// application id, work contract). Merges only the keys sent -- never the whole lead.
+// See ministryCv.js for the rules; used by the Ma'lumot tab and the migration agent.
+app.patch("/api/leads/:id/cv", auth, makeCvPatchHandler(pool));
 
 // Status-only update — used by pipeline drag & drop (single and multi-select).
 // The full upsert (POST /api/leads) overwrites every column, so a partial

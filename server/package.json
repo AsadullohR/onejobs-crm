@@ -5,6 +5,7 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
+    "test": "node --test \"test/*.test.js\"",
     "dev": "nodemon index.js",
     "setup-db": "psql $DATABASE_URL -f ../db/schema.sql && psql $DATABASE_URL -f ../db/seed.sql"
   },

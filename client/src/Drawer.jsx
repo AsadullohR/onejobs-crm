@@ -3,6 +3,7 @@ import { useT } from "./theme.js";
 import { STAGES, DONE, LOST } from "./constants.js";
 import { uid, fmtM, fmtMs, fmtD, isOD, inp, lab, I, Pill, Av, Modal, SearchSelect, gS } from "./helpers.jsx";
 import { candidatesAPI, leadDocsAPI, leadsAPI } from "./api.js";
+import { MINISTRY_FIELDS, toIsoDate, normalizeMinistryCv, validateMinistryCv } from "./ministryCv.mjs";
 
 // ─── LEAD DRAWER ──────────────────────────────────────────────────────────────
 function Drawer({lead, user, team, leads, tasks, onSave, onClose, onAddTask, config, roles, addNotif, vacancies=[]}) {
@@ -97,7 +98,10 @@ const [form,setForm]=useState({
     { key:"ticket",     label:"🎫 Aviachipta",                desc:"Aviachiptа band qilindi" },
     { key:"departure",  label:"🛫 Jo'nab Ketdi",              desc:"Jo'nab ketish tasdiqlandi" },
   ];
-  const DOC_TYPES = config?.checklistItems?.length ? config.checklistItems : DEFAULT_DOC_TYPES;
+  const EMPLOYER_CONTRACT_DOC = { key:"employer_contract", label:"📑 Ish beruvchi bilan ish shartnomasi", desc:"Chet eldagi ish beruvchi bilan imzolangan shartnoma (PDF)" };
+  const BASE_DOC_TYPES = config?.checklistItems?.length ? config.checklistItems : DEFAULT_DOC_TYPES;
+  // Always offered, even when an admin saved a custom checklist without it.
+  const DOC_TYPES = BASE_DOC_TYPES.some(d => d.key === "employer_contract") ? BASE_DOC_TYPES : [...BASE_DOC_TYPES, EMPLOYER_CONTRACT_DOC];
   const DOC_STATUSES = {
     pending: { label:"Kutilmoqda", next:"done" },
     done:    { label:"✅ Tayyor",  next:"na" },
@@ -210,10 +214,14 @@ const [form,setForm]=useState({
           {!isPartner&&<div style={{gridColumn:"1/-1",borderTop:`1px solid ${T.border}`,paddingTop:9,marginTop:4}}>
             <div style={{fontSize:9,fontWeight:700,color:T.muted,textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:8}}>🛂 Vazirlik uchun ma'lumotlar</div>
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
-              <div><label style={labS}>Pasport / ID raqami</label><input value={(form.cv||{}).passportNo||""} onChange={e=>cv("passportNo",e.target.value)} disabled={!canEdit&&!isNew} style={inpS}/></div>
-              <div><label style={labS}>JSHSHIR (individual raqam)</label><input inputMode="numeric" value={(form.cv||{}).jshshir||""} onChange={e=>cv("jshshir",e.target.value)} disabled={!canEdit&&!isNew} style={inpS}/></div>
+              {MINISTRY_FIELDS.map(({key,label,type})=>(
+                <div key={key}><label style={labS}>{label}</label>
+                  {type==="date"
+                    ?<input type="date" value={toIsoDate((form.cv||{})[key])} onChange={e=>cv(key,e.target.value)} disabled={!canEdit&&!isNew} style={inpS}/>
+                    :<input inputMode={type==="numeric"?"numeric":undefined} value={(form.cv||{})[key]||""} onChange={e=>cv(key,key==="passportNo"?e.target.value.replace(/\s+/g,"").toUpperCase():e.target.value)} disabled={!canEdit&&!isNew} style={inpS}/>}
+                </div>
+              ))}
               <div style={{gridColumn:"1/-1"}}><label style={labS}>Manzil</label><input value={(form.cv||{}).address||""} onChange={e=>cv("address",e.target.value)} disabled={!canEdit&&!isNew} style={inpS}/></div>
-              <div><label style={labS}>Jo'nash sanasi</label><input type="date" value={(form.cv||{}).departureDate||""} onChange={e=>cv("departureDate",e.target.value)} disabled={!canEdit&&!isNew} style={inpS}/></div>
               <div><label style={labS}>Ish davlati</label><div style={{...inpS,opacity:0.8}}>{form.country||"–"}</div></div>
             </div>
           </div>}
@@ -362,7 +370,7 @@ const [form,setForm]=useState({
           // Two document groups sharing the same storage: what the candidate
           // provides, and what the employer uploads from their portal
           // (same doc_type keys as the employer portal's Documents panel).
-          const CLIENT_DOCS=[["passport","Pasport"],["cv_file","CV (fayl)"],["photo","Rasm (3x4)"],["id_card","ID karta"],["diploma","Diplom"],["doc1","Qo'shimcha 1"],["doc2","Qo'shimcha 2"],["doc3","Qo'shimcha 3"]];
+          const CLIENT_DOCS=[["passport","Pasport"],["cv_file","CV (fayl)"],["photo","Rasm (3x4)"],["id_card","ID karta"],["diploma","Diplom"],["employer_contract","📑 Ish beruvchi bilan ish shartnomasi (PDF)"],["doc1","Qo'shimcha 1"],["doc2","Qo'shimcha 2"],["doc3","Qo'shimcha 3"]];
           const EMPLOYER_DOCS=[["Mehnat shartnomasi","Mehnat shartnomasi"],["Taklifnoma","Taklifnoma"],["Ish ruxsatnomasi","Ish ruxsatnomasi"],["Med spravka","Med spravka"],["Viza","Viza"],["emp_extra1","Qo'shimcha 1"],["emp_extra2","Qo'shimcha 2"],["emp_extra3","Qo'shimcha 3"]];
           // PDF, images and common office files; stored inline, so keep them modest in size.
           const DOC_ACCEPT=".pdf,.jpg,.jpeg,.png,.gif,.webp,.heic,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.txt,.csv,.rtf,.zip,.rar";
@@ -625,8 +633,12 @@ const [form,setForm]=useState({
       {/* Footer */}
       <div style={{padding:"10px 16px",borderTop:`1px solid ${T.border}`,display:"flex",gap:7,background:T.card,flexShrink:0}}>
         <button onClick={onClose} style={{flex:1,padding:"9px",borderRadius:7,background:T.card2,color:T.text,border:`1px solid ${T.border}`,cursor:"pointer",fontSize:12,fontWeight:600}}>Bekor</button>
-        <button disabled={saving||loadingFull} onClick={async()=>{ if(saving||loadingFull) return; setSaving(true); try{
-          const saved = await onSave(form);
+        <button disabled={saving||loadingFull} onClick={async()=>{ if(saving||loadingFull) return;
+          const cleanCv = normalizeMinistryCv(form.cv);
+          const bad = validateMinistryCv(cleanCv, lead?.cv);
+          if(bad){ alert(bad.message); return; }
+          setSaving(true); try{
+          const saved = await onSave({...form,cv:cleanCv});
           const realId = saved?.id;
           if(pendingTasks.length && realId && !String(realId).startsWith("tmp-")){
             pendingTasks.forEach(pt=>onAddTask({...pt,leadId:realId}));
