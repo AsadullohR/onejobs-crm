@@ -97,7 +97,6 @@ function PaymentForm({ cfg, onSaved }) {
     if (!amt || amt <= 0) return setErr("Summani kiriting");
     if (method !== "cash") {
       if (!account) return setErr("Hisobni tanlang");
-      if (!reference.trim() && !receipt) return setErr("Chek raqamini yozing yoki chek rasmini yuklang");
     }
     setSaving(true);
     try {
@@ -169,10 +168,10 @@ function PaymentForm({ cfg, onSaved }) {
         <>
           <Label>Hisob</Label>
           <Seg value={account} onChange={setAccount} options={cfg.accounts.map((a) => ({ k: a, label: a }))} />
-          <Label>Chek / hujjat raqami</Label>
+          <Label>Chek / hujjat raqami (ixtiyoriy)</Label>
           <input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="Terminal cheki yoki bank hujjati raqami"
             style={{ ...inpS, height: 42 }} />
-          <Label>Chek rasmi (ixtiyoriy, raqam bo'lsa shart emas)</Label>
+          <Label>Chek rasmi (ixtiyoriy)</Label>
           <input type="file" accept="image/*,application/pdf" capture="environment" onChange={onFile} style={{ fontSize: 12, color: T.text }} />
           {uploading && <span style={{ fontSize: 11, color: T.muted }}> yuklanmoqda…</span>}
           {receipt && <span style={{ fontSize: 11, color: "#16a34a" }}> ✓ yuklandi</span>}
