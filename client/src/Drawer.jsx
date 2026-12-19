@@ -364,10 +364,26 @@ const [form,setForm]=useState({
           // (same doc_type keys as the employer portal's Documents panel).
           const CLIENT_DOCS=[["passport","Pasport"],["cv_file","CV (fayl)"],["photo","Rasm (3x4)"],["id_card","ID karta"],["diploma","Diplom"],["doc1","Qo'shimcha 1"],["doc2","Qo'shimcha 2"],["doc3","Qo'shimcha 3"]];
           const EMPLOYER_DOCS=[["Mehnat shartnomasi","Mehnat shartnomasi"],["Taklifnoma","Taklifnoma"],["Ish ruxsatnomasi","Ish ruxsatnomasi"],["Med spravka","Med spravka"],["Viza","Viza"],["emp_extra1","Qo'shimcha 1"],["emp_extra2","Qo'shimcha 2"],["emp_extra3","Qo'shimcha 3"]];
+          // PDF, images and common office files; stored inline, so keep them modest in size.
+          const DOC_ACCEPT=".pdf,.jpg,.jpeg,.png,.gif,.webp,.heic,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.txt,.csv,.rtf,.zip,.rar";
+          const DOC_MAX_MB=6;
+          const pickDocFile=(e,k,docEntry)=>{
+            const file=e.target.files[0];e.target.value="";if(!file)return;
+            if(file.size>DOC_MAX_MB*1024*1024){alert(`Fayl juda katta (${(file.size/1048576).toFixed(1)} MB). ${DOC_MAX_MB} MB gacha yuklang.`);return;}
+            const reader=new FileReader();
+            reader.onload=async ev=>{
+              try{
+                const saved=await leadDocsAPI.upsert(lead.id,k,{status:docEntry.status||"pending",notes:docEntry.notes||null,fileData:ev.target.result,fileName:file.name});
+                setLeadDocs(p=>({...p,[k]:{...p[k],...saved,fileData:ev.target.result,fileName:file.name}}));
+              }catch(err){alert("Yuklanmadi: "+err.message);}
+            };
+            reader.readAsDataURL(file);
+          };
           const renderDocCard=([k,lb])=>{
               const docEntry = leadDocs[k]||{};
               const hasFile = !!docEntry.fileData;
               const openFile = () => {
+                if(!/^data:(image\/|application\/pdf)/.test(docEntry.fileData)){ downloadFile(); return; }
                 const w = window.open();
                 if(docEntry.fileData.startsWith("data:application/pdf")){
                   w.document.write(`<iframe src="${docEntry.fileData}" style="width:100%;height:100%;border:none"></iframe>`);
@@ -394,30 +410,14 @@ const [form,setForm]=useState({
                         <button onClick={downloadFile} style={{flex:1,padding:"4px 0",fontSize:10,borderRadius:5,border:`1px solid ${T.green}`,background:`${T.green}22`,color:T.green,cursor:"pointer",fontWeight:700}}>⬇ Yuklab</button>
                         <label style={{flex:1,padding:"4px 0",fontSize:10,borderRadius:5,border:`1px solid ${T.border}`,background:T.card2,color:T.muted,cursor:"pointer",fontWeight:700,textAlign:"center",display:"block"}}>
                           ✏️
-                          <input type="file" accept="image/*,application/pdf" style={{display:"none"}} onChange={e=>{
-                            const file=e.target.files[0];if(!file)return;
-                            const reader=new FileReader();
-                            reader.onload=async ev=>{
-                              const saved=await leadDocsAPI.upsert(lead.id,k,{status:docEntry.status||"pending",notes:docEntry.notes||null,fileData:ev.target.result,fileName:file.name});
-                              setLeadDocs(p=>({...p,[k]:{...p[k],...saved,fileData:ev.target.result,fileName:file.name}}));
-                            };
-                            reader.readAsDataURL(file);e.target.value="";
-                          }}/>
+                          <input type="file" accept={DOC_ACCEPT} style={{display:"none"}} onChange={e=>pickDocFile(e,k,docEntry)}/>
                         </label>
                       </div>
                     </div>
                   ) : (
                     <label style={{display:"block",textAlign:"center",padding:"8px 0",fontSize:10,color:T.muted,border:`1px dashed ${T.border}`,borderRadius:6,cursor:"pointer"}}>
                       📎 Fayl yuklash
-                      <input type="file" accept="image/*,application/pdf" style={{display:"none"}} onChange={e=>{
-                        const file=e.target.files[0];if(!file)return;
-                        const reader=new FileReader();
-                        reader.onload=async ev=>{
-                          const saved=await leadDocsAPI.upsert(lead.id,k,{status:docEntry.status||"pending",notes:docEntry.notes||null,fileData:ev.target.result,fileName:file.name});
-                          setLeadDocs(p=>({...p,[k]:{...p[k],...saved,fileData:ev.target.result,fileName:file.name}}));
-                        };
-                        reader.readAsDataURL(file);e.target.value="";
-                      }}/>
+                      <input type="file" accept={DOC_ACCEPT} style={{display:"none"}} onChange={e=>pickDocFile(e,k,docEntry)}/>
                     </label>
                   )}
                 </div>
