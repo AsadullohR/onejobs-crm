@@ -236,4 +236,24 @@ function ReceiptThumb({ url, size = 34 }) {
     </a>
   );
 }
-export { receiptHref, ReceiptThumb, BANK_ACCOUNTS, AccountPick, uid, fmtM, fmtMs, fmtD, isOD, isSoon, dateRange, inp, lab, gS, I, Pill, Av, Modal, SearchSelect, MoneyInput, groupDigits, digitsOnly };
+// Open a data: URL (PDF / image) in a new tab through a Blob URL.
+// Browsers block data: documents in iframes/new tabs, which shows a blank page.
+const dataUrlToBlob = (d) => {
+  const m = /^data:([^;,]*)(;base64)?,(.*)$/s.exec(d || "");
+  if (!m) return null;
+  const bin = m[2] ? atob(m[3]) : decodeURIComponent(m[3]);
+  const arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return new Blob([arr], { type: m[1] || "application/octet-stream" });
+};
+const openDataUrl = (d) => {
+  if (!d) return;
+  if (!d.startsWith("data:")) { window.open(d, "_blank"); return; }
+  const b = dataUrlToBlob(d);
+  if (!b) { alert("Faylni ochib bo'lmadi."); return; }
+  const url = URL.createObjectURL(b);
+  const w = window.open(url, "_blank");
+  if (!w) alert("Brauzer yangi oynani blokladi. Pop-up'ga ruxsat bering yoki «Yuklab» tugmasidan foydalaning.");
+  setTimeout(() => URL.revokeObjectURL(url), 5 * 60 * 1000);
+};
+export { openDataUrl, receiptHref, ReceiptThumb, BANK_ACCOUNTS, AccountPick, uid, fmtM, fmtMs, fmtD, isOD, isSoon, dateRange, inp, lab, gS, I, Pill, Av, Modal, SearchSelect, MoneyInput, groupDigits, digitsOnly };
