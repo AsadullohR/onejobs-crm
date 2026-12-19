@@ -415,7 +415,9 @@ app.get("/api/leads/:id", auth, async (req, res) => {
 // Uses COALESCE per-field so omitted keys never overwrite existing data —
 // unlike the full POST /api/leads upsert, which requires the whole lead.
 app.put("/api/leads/:id/profile-fields", auth, async (req, res) => {
-  const { country, phone, source, gender, position, passport, dob } = req.body;
+  const { country, phone, source, gender, position, passport, dob, name } = req.body;
+  // name: optional, trimmed; used by the migration agent to adopt the state register's spelling
+  const cleanName = typeof name === "string" && name.trim().length >= 3 ? name.trim().replace(/\s+/g, " ") : null;
   const cvPatch = {};
   if (passport !== undefined) cvPatch.passport = passport;
   if (dob !== undefined) cvPatch.dob = dob;
@@ -428,10 +430,11 @@ app.put("/api/leads/:id/profile-fields", auth, async (req, res) => {
         gender = COALESCE($5, gender),
         position = COALESCE($6, position),
         cv = COALESCE(cv, '{}'::jsonb) || $7::jsonb,
+        name = COALESCE($8, name),
         updated_at = NOW()
        WHERE id = $1
        RETURNING *`,
-      [req.params.id, country || null, phone || null, source || null, gender || null, position || null, JSON.stringify(cvPatch)],
+      [req.params.id, country || null, phone || null, source || null, gender || null, position || null, JSON.stringify(cvPatch), cleanName],
     );
     if (!rows[0]) return res.status(404).json({ error: "Lead topilmadi" });
     res.json(rows[0]);
